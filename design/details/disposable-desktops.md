@@ -233,7 +233,11 @@ and the same on the portal.
    `ArtifactService`, and ending desktops with their run. The approval mechanism exists since
    #1157 (`design/details/strict-tier-approval.md`): `strict` on the server, or per tool through
    `permission_overrides`, already makes each call wait in the review inbox, under every
-   provider. Slice 3 adds per-profile `approve:` lists on top of it.
+   provider. Slice 3 is designed in `design/details/resumable-approvals.md` (#1165): a pending
+   approval parks the run and resumes it at the same call, the desktop is held (not destroyed)
+   while it's awaited, every reviewer answer (approve, approve with a comment, request changes,
+   reject, no answer) has a defined effect on the flow and the desktop (`on_reject`), run-end
+   cleanup, and per-profile `approve:` lists. It ships as three PRs.
 4. **Elements, exec and files.**
 5. **The reference workspace (#1149):** a form filled and saved behind an approval, with the same
    topology run on a frontier model and a cheap one, results recorded.
