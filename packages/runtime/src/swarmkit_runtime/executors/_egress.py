@@ -129,7 +129,7 @@ async def egress_for(
         if code != 0:
             raise ExecutorError(f"failed to create egress network {net}: {err.strip()}")
         bounded = ("--rm",) if ttl_seconds else ()
-        command = ("tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf")
+        command: tuple[str, ...] = ("tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf")
         if ttl_seconds:
             command = ("timeout", str(ttl_seconds), *command)
         code, _out, err = await _run(
