@@ -420,8 +420,9 @@ def review_reject(
     queue = FileReviewQueue(workspace_path.resolve())
     for item in queue.list_all():
         if item.id.startswith(item_id):
-            queue.resolve(item.id, "rejected")
-            typer.echo(f"✗ Rejected {item.id[:8]}")
+            queue.resolve(item.id, "rejected", comment)
+            note = f' — "{comment}"' if comment else ""
+            typer.echo(f"✗ Rejected {item.id[:8]}{note}")
             return
     _stderr(f"Review item '{item_id}' not found.")
     raise typer.Exit(1)
