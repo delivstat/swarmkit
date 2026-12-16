@@ -275,6 +275,20 @@ describe("real schemas — the reported form fields", () => {
 		expect(fieldKind(field(topology, item, "config"))).toBe("map");
 	});
 
+	it("workspace.desktops is shaped like its sibling knowledge block", () => {
+		// Schema-change discipline step 6: parity with an existing block of the same shape (an
+		// object holding an array of $ref rows), so the composer treats both alike.
+		const desktops = field(workspace, workspace, "desktops");
+		const knowledge = field(workspace, workspace, "knowledge");
+		expect(fieldKind(desktops)).toBe(fieldKind(knowledge));
+		const profiles = field(workspace, desktops, "profiles");
+		const bases = field(workspace, knowledge, "bases");
+		expect(fieldKind(profiles)).toBe(fieldKind(bases));
+		expect(arrayRefType(workspace, profiles)).toBe(
+			arrayRefType(workspace, bases),
+		);
+	});
+
 	it("1.6 knowledge_bases / review_queues rows are editable (map, not empty)", () => {
 		const arts = field(topology, topology, "artifacts");
 		for (const name of ["knowledge_bases", "review_queues"]) {

@@ -35,6 +35,7 @@ nav:
     - "Getting an image to a model": guides/getting-an-image-to-a-model.md
     - "Validating a topology's output": guides/validating-topology-output.md
     - "Memory and decision-skill bindings": guides/memory-and-decision-skills.md
+    - "Disposable desktops": guides/disposable-desktops.md
   - Examples:
     - "SDLC example (video walkthrough)": sdlc-example/index.html
   - Tutorials:

@@ -23,6 +23,7 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `planning` / `synthesis` | Workspace-default planning and synthesis config, overridable per topology. |
 | `events` | Where the runtime pushes what happened: `[{ sink: webhook \| stdout, url, credentials_ref, types }]`. Best-effort; `GET /events?after=<cursor>` is the durable log — see [Events](events.md). |
 | `gates` | `auto_resume` (default `true`): a run continues as soon as its gate is resolved, so an application does not have to call `POST /jobs/{id}/resume` — turn it off to batch or delay. |
+| `desktops` | Disposable desktops agents create, operate and destroy through `swarmkit desktop-server`: `max_concurrent`, and `profiles[]` with `id`, `description`, `image` (`base`, apt `packages`), `start` (argv list), `screen`, `limits` (`cpus`, `memory_mb`, `ttl_seconds`), `network` (`deny` \| `allowlist` + `allow`) and `files` (copied in from the workspace). See [Disposable desktops](../guides/disposable-desktops.md). |
 | `command_packs` | Local binaries exposed as `command` skills — the sibling of `mcp_servers` for capabilities that already exist as executables (`design/details/command-packs.md`). |
 | `server` | `swarmkit serve` config: `jobs` (`max_concurrent`, `timeout_seconds`), `mcp.enabled`, `a2a` (`enabled`, `identity`), `canary` routes, and `auth`. |
 

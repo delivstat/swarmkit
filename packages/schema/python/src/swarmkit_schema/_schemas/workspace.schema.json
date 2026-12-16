@@ -195,6 +195,33 @@
       },
       "description": "Local command packs — the sibling of `mcp_servers` for capabilities that already exist as binaries and would otherwise need a wrapper server written for them."
     },
+    "desktops": {
+      "type": "object",
+      "additionalProperties": false,
+      "title": "Desktops",
+      "description": "Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.",
+      "required": [
+        "profiles"
+      ],
+      "properties": {
+        "max_concurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 2,
+          "description": "Desktops running at once across the workspace. A create past it is refused, not queued.",
+          "title": "Max concurrent"
+        },
+        "profiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/desktop_profile"
+          },
+          "title": "Profiles"
+        }
+      }
+    },
     "events": {
       "type": "array",
       "items": {
@@ -1987,6 +2014,145 @@
           }
         }
       ]
+    },
+    "desktop_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description"
+      ],
+      "description": "What a desktop may be. The agent names the profile; it never passes an image, a mount or a network rule.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Shown to the agent in desktop_create's profile list: say what is installed and what the desktop is for."
+        },
+        "backend": {
+          "enum": [
+            "container"
+          ],
+          "default": "container",
+          "description": "`container` (docker or podman). A VM backend is planned."
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "type": "string",
+              "default": "debian:bookworm-slim",
+              "description": "A Debian or Ubuntu image: the desktop layer is installed with apt."
+            },
+            "packages": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9+.-]*$"
+              },
+              "description": "apt packages to install, e.g. [firefox-esr, mousepad]."
+            }
+          }
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell."
+        },
+        "screen": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 640,
+              "maximum": 3840,
+              "default": 1280
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 480,
+              "maximum": 2160,
+              "default": 800
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpus": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 16,
+              "default": 2
+            },
+            "memory_mb": {
+              "type": "integer",
+              "minimum": 256,
+              "maximum": 32768,
+              "default": 2048
+            },
+            "ttl_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400,
+              "default": 1800,
+              "description": "The desktop is destroyed this long after it was created, whatever the agent does."
+            }
+          }
+        },
+        "network": {
+          "enum": [
+            "deny",
+            "allowlist"
+          ],
+          "default": "deny",
+          "description": "`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy."
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Hosts reachable when `network: allowlist`."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A file inside the workspace."
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^/",
+                "description": "An absolute path in the desktop."
+              }
+            }
+          },
+          "description": "Copied in when the desktop starts. Never a bind mount."
+        }
+      }
     }
   }
 }

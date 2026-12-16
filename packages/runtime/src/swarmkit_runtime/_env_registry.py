@@ -198,6 +198,11 @@ REGISTRY: tuple[EnvVar, ...] = (
         "MCP + sandbox",
         "Let docs-reader read outside its workspace root. Disables path confinement.",
     ),
+    EnvVar(
+        "SWARMKIT_DESKTOP_RUNTIME",
+        "MCP + sandbox",
+        "Container runtime for disposable desktops: docker or podman. Default: whichever is found.",
+    ),
     # ---- fleet + telemetry ----
     EnvVar(
         "SWARMKIT_FLEET_REQUIRE_IDENTITY",

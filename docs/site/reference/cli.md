@@ -3,7 +3,7 @@
 ## Every command
 
 <!-- BEGIN GENERATED: commands -->
-77 commands, from the CLI itself (`swarmkit <command> --help` for the options).
+78 commands, from the CLI itself (`swarmkit <command> --help` for the options).
 
 | Command | What it does |
 |---|---|
@@ -27,6 +27,7 @@
 | `swarmkit connect` | Run the Mode B poll connector for a NAT'd / edge instance (design §13). |
 | `swarmkit conversations` | List saved conversations. Use --pick to resume one interactively. |
 | `swarmkit debug` | Retrieve LLM prompts and responses from the local ring buffer. |
+| `swarmkit desktop-server` | Launch the disposable-desktops MCP server (stdio) over the workspace's desktop profiles. |
 | `swarmkit docs-pack` | Bundle SwarmKit docs + schemas + workspace state into a paste-ready prompt. |
 | `swarmkit docs-reader` | Launch the Document Reader MCP Server (stdio). |
 | `swarmkit docs-server` | Launch an MCP server (stdio) over SwarmKit's own docs, design notes and schemas. |
@@ -245,7 +246,7 @@ Started via `swarmkit serve <workspace> [--port 8000] [--host 0.0.0.0]`. Every e
 ## Environment variables
 
 <!-- BEGIN GENERATED: env -->
-57 variables, from the runtime's own registry (`swarmkit system` and `GET /system` report the same list, secrets masked). A variable the code reads and the registry does not know fails a test.
+58 variables, from the runtime's own registry (`swarmkit system` and `GET /system` report the same list, secrets masked). A variable the code reads and the registry does not know fails a test.
 
 **Storage**
 
@@ -324,6 +325,7 @@ Started via `swarmkit serve <workspace> [--port 8000] [--host 0.0.0.0]`. Every e
 | `SWARMKIT_HARNESS_IMAGE` | Image used to run a harness executor. |
 | `SWARMKIT_DISABLE_CONTAINER_SANDBOX` | Run MCP servers on the host instead of in a container. Weakens isolation. |
 | `SWARMKIT_DOCS_READER_ALLOW_OUTSIDE` | Let docs-reader read outside its workspace root. Disables path confinement. |
+| `SWARMKIT_DESKTOP_RUNTIME` | Container runtime for disposable desktops: docker or podman. Default: whichever is found. |
 
 **Fleet**
 

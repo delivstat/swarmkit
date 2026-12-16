@@ -1,0 +1,242 @@
+"""The container backend: a desktop is a docker (or podman) container with a virtual screen.
+
+The image is the profile's base plus a desktop layer (Xvfb, a window manager, ``xdotool``, a
+screenshot tool, the accessibility bus) and the profile's packages. It is built locally once,
+tagged by content, and reused, like the executor sandbox's images: SwarmKit publishes no image.
+
+Every command that reaches the guest is an argv for ``exec``. Nothing here builds a shell string
+from a model's input, so a typed ``; rm -rf /`` is text in an editor, not a command.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from ._profiles import DesktopProfile
+
+LABEL = "swarmkit.desktop"
+_IMAGE_PREFIX = "swarmkit-desktop"
+_GUEST = Path(__file__).parent / "guest"
+_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+_DESKTOP_LAYER = (
+    "xvfb x11-utils openbox xdotool imagemagick dbus-x11 at-spi2-core fonts-dejavu-core "
+    "ca-certificates procps"
+)
+_READY_TIMEOUT_S = 90.0
+_EXEC_TIMEOUT_S = 30.0
+
+
+class BackendError(RuntimeError):
+    """The container runtime refused or failed an operation."""
+
+
+@dataclass(frozen=True)
+class RunningDesktop:
+    name: str
+    labels: Mapping[str, str]
+
+
+class DesktopBackend(Protocol):
+    """What the manager needs from a backend. The container backend is the only one in v1."""
+
+    runtime: str
+
+    async def prepare(self, profile: DesktopProfile) -> str: ...
+
+    async def start(
+        self,
+        name: str,
+        profile: DesktopProfile,
+        image: str,
+        *,
+        labels: Mapping[str, str],
+        network_args: Sequence[str],
+        env: Mapping[str, str],
+    ) -> None: ...
+
+    async def screenshot(self, name: str) -> bytes: ...
+
+    async def xdotool(self, name: str, *args: str) -> None: ...
+
+    async def remove(self, name: str) -> None: ...
+
+    def remove_now(self, names: Sequence[str]) -> None: ...
+
+    async def running(self, label_filters: Mapping[str, str]) -> list[RunningDesktop]: ...
+
+
+def container_runtime() -> str:
+    """``docker`` or ``podman``: ``SWARMKIT_DESKTOP_RUNTIME`` if set, else whichever is found."""
+    chosen = os.environ.get("SWARMKIT_DESKTOP_RUNTIME")
+    if chosen:
+        return chosen
+    for candidate in ("docker", "podman"):
+        if shutil.which(candidate):
+            return candidate
+    raise BackendError("disposable desktops need docker or podman, and neither is installed")
+
+
+def desktop_dockerfile(profile: DesktopProfile) -> str:
+    """The image for a profile: its base, the desktop layer and its packages, as a non-root user."""
+    bad = [p for p in profile.packages if not _PACKAGE.match(p)]
+    if bad:
+        raise BackendError(f"profile {profile.id!r}: not a package name: {', '.join(bad)}")
+    packages = " ".join((_DESKTOP_LAYER, *profile.packages))
+    return (
+        f"FROM {profile.base}\n"
+        "RUN apt-get update \\\n"
+        "    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\\n"
+        f"       {packages} \\\n"
+        "    && rm -rf /var/lib/apt/lists/* \\\n"
+        "    && (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user)\n"
+        "COPY start.sh /opt/swarmkit-desktop/start.sh\n"
+        "USER user\n"
+        "WORKDIR /home/user\n"
+        "ENV DISPLAY=:1\n"
+        'CMD ["/bin/bash", "/opt/swarmkit-desktop/start.sh"]\n'
+    )
+
+
+def image_tag(dockerfile: str) -> str:
+    start = (_GUEST / "start.sh").read_bytes()
+    digest = hashlib.sha256(dockerfile.encode() + b"\x00" + start).hexdigest()[:12]
+    return f"{_IMAGE_PREFIX}:{digest}"
+
+
+async def _run(
+    runtime: str, *args: str, stdin: bytes | None = None, timeout: float = _EXEC_TIMEOUT_S
+) -> tuple[int, bytes, str]:
+    proc = await asyncio.create_subprocess_exec(
+        runtime,
+        *args,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
+    except TimeoutError as exc:
+        proc.kill()
+        raise BackendError(f"{runtime} {args[0]} timed out after {timeout:.0f}s") from exc
+    return proc.returncode or 0, out, err.decode(errors="replace").strip()
+
+
+class ContainerBackend:
+    """Desktops as containers, hardened: no capabilities, no privilege gain, limited pids."""
+
+    def __init__(self, runtime: str | None = None) -> None:
+        self.runtime = runtime or container_runtime()
+
+    async def _ok(
+        self, *args: str, stdin: bytes | None = None, timeout: float = _EXEC_TIMEOUT_S
+    ) -> bytes:
+        code, out, err = await _run(self.runtime, *args, stdin=stdin, timeout=timeout)
+        if code != 0:
+            raise BackendError(f"{self.runtime} {args[0]} failed: {err or f'exit {code}'}")
+        return out
+
+    async def prepare(self, profile: DesktopProfile) -> str:
+        dockerfile = desktop_dockerfile(profile)
+        tag = image_tag(dockerfile)
+        code, _out, _err = await _run(self.runtime, "image", "inspect", tag)
+        if code == 0:
+            return tag
+        with tempfile.TemporaryDirectory(prefix="swarmkit-desktop-") as tmp:
+            (Path(tmp) / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+            shutil.copy(_GUEST / "start.sh", Path(tmp) / "start.sh")
+            await self._ok("build", "-q", "-t", tag, tmp, timeout=1800)
+        return tag
+
+    async def start(
+        self,
+        name: str,
+        profile: DesktopProfile,
+        image: str,
+        *,
+        labels: Mapping[str, str],
+        network_args: Sequence[str],
+        env: Mapping[str, str],
+    ) -> None:
+        args = ["create", "--name", name, "--hostname", "desktop"]
+        for key, value in labels.items():
+            args += ["--label", f"{key}={value}"]
+        args += [
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--pids-limit", "512",
+            "--memory", f"{profile.memory_mb}m",
+            "--cpus", str(profile.cpus),
+            "-e", f"DESKTOP_SCREEN={profile.width}x{profile.height}",
+        ]  # fmt: skip
+        for key, value in env.items():
+            args += ["-e", f"{key}={value}"]
+        args += [*network_args, image]
+        await self._ok(*args)
+        await self._ok("start", name)
+        await self._wait_ready(name)
+        for item in profile.files:
+            parent = item.target.rsplit("/", 1)[0] or "/"
+            await self._ok("exec", name, "mkdir", "-p", "--", parent)
+            await self._ok(
+                "exec", "-i", name, "tee", "--", item.target, stdin=item.source.read_bytes()
+            )
+        session = await self._session_env(name)
+        for argv in profile.start:
+            await self._ok("exec", "-d", *session, name, *argv)
+
+    async def _wait_ready(self, name: str) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _READY_TIMEOUT_S
+        while loop.time() < deadline:
+            code, out, _err = await _run(self.runtime, "logs", name)
+            if code == 0 and b"ready" in out:
+                return
+            await asyncio.sleep(0.5)
+        raise BackendError(f"desktop {name} did not start within {_READY_TIMEOUT_S:.0f}s")
+
+    async def _session_env(self, name: str) -> list[str]:
+        """``-e DBUS_SESSION_BUS_ADDRESS=…`` so started programs join the desktop's session bus."""
+        out = await self._ok("exec", name, "cat", "/tmp/session.env")
+        args: list[str] = []
+        for line in out.decode().splitlines():
+            if "=" in line:
+                args += ["-e", line.strip()]
+        return args
+
+    async def screenshot(self, name: str) -> bytes:
+        return await self._ok("exec", name, "import", "-window", "root", "png:-")
+
+    async def xdotool(self, name: str, *args: str) -> None:
+        await self._ok("exec", name, "xdotool", *args)
+
+    async def remove(self, name: str) -> None:
+        await _run(self.runtime, "rm", "-f", name)
+
+    def remove_now(self, names: Sequence[str]) -> None:
+        """Synchronous removal, for process exit, when there is no event loop to run on."""
+        if names:
+            subprocess.run(
+                [self.runtime, "rm", "-f", *names], capture_output=True, check=False, timeout=60
+            )
+
+    async def running(self, label_filters: Mapping[str, str]) -> list[RunningDesktop]:
+        args = ["ps", "-a", "--format", "{{.Names}}\t{{.Labels}}"]
+        for key, value in label_filters.items():
+            args += ["--filter", f"label={key}={value}" if value else f"label={key}"]
+        out = await self._ok(*args)
+        found: list[RunningDesktop] = []
+        for line in out.decode().splitlines():
+            name, _, raw = line.partition("\t")
+            labels = dict(kv.split("=", 1) for kv in raw.split(",") if "=" in kv)
+            found.append(RunningDesktop(name=name.strip(), labels=labels))
+        return found

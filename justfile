@@ -107,6 +107,14 @@ demo-ollama-think:
 demo-providers:
     uv run python packages/runtime/demos/declarative_providers.py
 
+# Demo: disposable desktops over MCP: create, click, type, save, screenshot, destroy (needs docker).
+demo-desktop:
+    uv run python packages/runtime/demos/desktop_server.py
+
+# Demo: a real model operates a disposable desktop through swarmkit desktop-server (needs docker + a key).
+demo-desktop-agent provider="openrouter" model="moonshotai/kimi-k3":
+    uv run python packages/runtime/demos/desktop_server.py --agent {{provider}} {{model}}
+
 # Demo: a screenshot a tool returns reaches the model, which reads it (live: needs a key or a local Ollama).
 demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
     uv run python packages/runtime/demos/tool_image_live.py {{provider}} {{model}}

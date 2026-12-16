@@ -1,0 +1,237 @@
+"""``swarmkit desktop-server``: the desktop tools as an MCP server (stdio).
+
+Declared in a workspace like any MCP server, so every tool is an ``mcp_tool`` skill and goes
+through ``governed_mcp_call``::
+
+    mcp_servers:
+      - id: desktops
+        transport: stdio
+        command: ["swarmkit", "desktop-server", "--workspace", "."]
+
+Each tool says whether it only reads (MCP's ``readOnlyHint``), which the runtime uses unless the
+workspace declares the tool's ``effects`` itself. Every input tool returns a fresh screenshot by
+default, so the model sees what its action did without spending a turn on it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import re
+import signal
+import sys
+from pathlib import Path
+from typing import Any
+
+from mcp.types import ImageContent, TextContent, ToolAnnotations
+
+from swarmkit_runtime.mcp._sdk_compat import MCPServerClass
+
+from ._backend import ContainerBackend
+from ._manager import DesktopError, DesktopManager
+from ._profiles import load_desktops_config
+
+server = MCPServerClass("swarmkit-desktops")
+_manager: DesktopManager | None = None
+
+_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+_WRITE = ToolAnnotations(readOnlyHint=False)
+_BUTTONS = {"left": "1", "middle": "2", "right": "3"}
+_KEYS = re.compile(r"^[A-Za-z0-9_+ -]{1,100}$")
+_MAX_TYPE = 4000
+_SETTLE_S = 0.5  # let the app redraw before the screenshot that shows the effect
+
+Content = list[TextContent | ImageContent]
+
+
+def _mgr() -> DesktopManager:
+    if _manager is None:
+        raise DesktopError("the desktop server has no workspace loaded")
+    return _manager
+
+
+def _text(value: str | dict[str, Any]) -> TextContent:
+    body = value if isinstance(value, str) else json.dumps(value, indent=2)
+    return TextContent(type="text", text=body)
+
+
+async def _shot(desktop_id: str) -> ImageContent:
+    png = await _mgr().backend.screenshot(desktop_id)
+    return ImageContent(
+        type="image", data=base64.standard_b64encode(png).decode(), mimeType="image/png"
+    )
+
+
+async def _after(desktop_id: str, done: str, screenshot: bool) -> Content:
+    if not screenshot:
+        return [_text(done)]
+    await asyncio.sleep(_SETTLE_S)
+    return [_text(done), await _shot(desktop_id)]
+
+
+def _error(exc: Exception) -> Content:
+    return [_text(f"ERROR: {exc}")]
+
+
+def _in_screen(desktop_id: str, x: int, y: int) -> None:
+    p = _mgr().get(desktop_id).profile
+    if not (0 <= x < p.width and 0 <= y < p.height):
+        raise DesktopError(f"({x},{y}) is off the {p.width}x{p.height} screen")
+
+
+@server.tool(annotations=_READ)
+async def desktop_profiles() -> str:
+    """List the desktop profiles this workspace allows: what each has installed, its screen,
+    its network, and its time limit. Pass a profile id to desktop_create."""
+    return "\n".join(p.summary() for p in _mgr().config.profiles.values())
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_create(profile: str) -> Content:
+    """Start a new desktop from a profile (see desktop_profiles). Returns its id and a
+    screenshot. It is destroyed when you call desktop_destroy, or at its time limit."""
+    try:
+        d = await _mgr().create(profile)
+        info = {
+            "id": d.id,
+            "profile": d.profile.id,
+            "screen": f"{d.profile.width}x{d.profile.height}",
+            "expires_in_seconds": int(d.expires - d.created),
+        }
+        return [_text(info), await _shot(d.id)]
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_READ)
+async def desktop_list() -> str:
+    """List the desktops this server is running, with their profiles and time left."""
+    m = _mgr()
+    now = m._clock()
+    rows = [f"{d.id}: {d.profile.id}, {max(0, int(d.expires - now))}s left" for d in m.owned()]
+    return "\n".join(rows) or "No desktops running."
+
+
+@server.tool(annotations=_READ)
+async def desktop_screenshot(desktop_id: str) -> Content:
+    """Take a screenshot of a desktop. Coordinates for desktop_click are pixels from the
+    top-left corner of this image."""
+    try:
+        d = _mgr().get(desktop_id)
+        return [await _shot(d.id), _text(f"{d.profile.width}x{d.profile.height} screen")]
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_click(
+    desktop_id: str,
+    x: int,
+    y: int,
+    button: str = "left",
+    double: bool = False,
+    screenshot: bool = True,
+) -> Content:
+    """Click at (x, y) on the desktop, in screenshot pixels. button: left, middle or right.
+    double: true for a double click. Returns a screenshot unless screenshot is false."""
+    try:
+        if button not in _BUTTONS:
+            raise DesktopError(f"button must be one of {', '.join(_BUTTONS)}")
+        _in_screen(desktop_id, x, y)
+        repeat = "2" if double else "1"
+        await _mgr().backend.xdotool(
+            desktop_id, "mousemove", str(x), str(y), "click", "--repeat", repeat, _BUTTONS[button]
+        )
+        what = f"{'Double-clicked' if double else 'Clicked'} {button} at ({x},{y})."
+        return await _after(desktop_id, what, screenshot)
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_type(desktop_id: str, text: str, screenshot: bool = True) -> Content:
+    """Type text into whatever has focus on the desktop (click a field first). Returns a
+    screenshot unless screenshot is false."""
+    try:
+        _mgr().get(desktop_id)
+        if len(text) > _MAX_TYPE:
+            raise DesktopError(f"text is {len(text)} characters; the limit is {_MAX_TYPE}")
+        await _mgr().backend.xdotool(desktop_id, "type", "--delay", "20", "--", text)
+        return await _after(desktop_id, f"Typed {len(text)} characters.", screenshot)
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_key(desktop_id: str, keys: str, screenshot: bool = True) -> Content:
+    """Press a key or combination: Return, Tab, Escape, ctrl+s, ctrl+shift+t, alt+F4.
+    Several, separated by spaces, are pressed in turn. Returns a screenshot unless screenshot
+    is false."""
+    try:
+        _mgr().get(desktop_id)
+        if not _KEYS.match(keys):
+            raise DesktopError(f"not a key name: {keys!r}")
+        await _mgr().backend.xdotool(desktop_id, "key", "--", *keys.split())
+        return await _after(desktop_id, f"Pressed {keys}.", screenshot)
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_scroll(
+    desktop_id: str,
+    dy: int,
+    dx: int = 0,
+    x: int | None = None,
+    y: int | None = None,
+    screenshot: bool = True,
+) -> Content:
+    """Scroll by mouse-wheel steps: dy > 0 scrolls down, dy < 0 up; dx > 0 right, dx < 0 left.
+    With x and y, the pointer moves there first. Returns a screenshot unless screenshot is
+    false."""
+    try:
+        _mgr().get(desktop_id)
+        if abs(dy) > 50 or abs(dx) > 50:
+            raise DesktopError("scroll at most 50 steps at a time")
+        if x is not None and y is not None:
+            _in_screen(desktop_id, x, y)
+            await _mgr().backend.xdotool(desktop_id, "mousemove", str(x), str(y))
+        for steps, back, forward in ((dy, "4", "5"), (dx, "6", "7")):
+            if steps:
+                button = forward if steps > 0 else back
+                await _mgr().backend.xdotool(
+                    desktop_id, "click", "--repeat", str(abs(steps)), button
+                )
+        return await _after(desktop_id, f"Scrolled dy={dy} dx={dx}.", screenshot)
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_destroy(desktop_id: str) -> str:
+    """Destroy a desktop and everything on it. Do this when the task is finished."""
+    try:
+        await _mgr().destroy(desktop_id)
+        return f"Destroyed {desktop_id}."
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
+
+
+def run_server(workspace: Path) -> None:
+    """Load the workspace's profiles, clear its orphaned desktops, and serve over stdio."""
+    global _manager  # noqa: PLW0603 - one manager per server process, set once at start
+    config = load_desktops_config(workspace)
+    _manager = DesktopManager(config, ContainerBackend())
+    swept = asyncio.run(_manager.sweep())
+    if swept:
+        print(f"removed {len(swept)} orphaned desktop(s): {', '.join(swept)}", file=sys.stderr)
+
+    def _stop(_signum: int, _frame: object) -> None:
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    try:
+        server.run()
+    finally:
+        _manager.shutdown_now()
