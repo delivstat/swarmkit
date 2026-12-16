@@ -1463,6 +1463,114 @@ class KnowledgeBase(BaseModel):
     )
 
 
+class Package(RootModel[str]):
+    root: str = Field(..., pattern="^[a-z0-9][a-z0-9+.-]*$")
+
+
+class Image(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    base: str | None = Field(
+        "debian:bookworm-slim",
+        description="A Debian or Ubuntu image: the desktop layer is installed with apt.",
+    )
+    packages: list[Package] | None = Field(
+        None, description="apt packages to install, e.g. [firefox-esr, mousepad]."
+    )
+
+
+class StartItem(RootModel[list[str]]):
+    root: list[str] = Field(..., min_length=1)
+
+
+class Screen(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    width: int | None = Field(1280, ge=640, le=3840)
+    height: int | None = Field(800, ge=480, le=2160)
+
+
+class Limits1(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    cpus: float | None = Field(2, gt=0.0, le=16.0)
+    memory_mb: int | None = Field(2048, ge=256, le=32768)
+    ttl_seconds: int | None = Field(
+        1800,
+        description="The desktop is destroyed this long after it was created, whatever the agent does.",
+        ge=60,
+        le=86400,
+    )
+
+
+class Network(StrEnum):
+    """
+    `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.
+    """
+
+    deny = "deny"
+    allowlist = "allowlist"
+
+
+class AllowItem(RootModel[str]):
+    root: str = Field(..., min_length=1)
+
+
+class File(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: str = Field(
+        ..., alias="from", description="A file inside the workspace.", min_length=1
+    )
+    to: str = Field(..., description="An absolute path in the desktop.", pattern="^/")
+
+
+class DesktopProfile(BaseModel):
+    """
+    What a desktop may be. The agent names the profile; it never passes an image, a mount or a network rule.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: str = Field(..., pattern="^[a-z][a-z0-9-]*$")
+    description: str = Field(
+        ...,
+        description="Shown to the agent in desktop_create's profile list: say what is installed and what the desktop is for.",
+        min_length=1,
+    )
+    backend: Literal["container"] | None = Field(
+        "container",
+        description="`container` (docker or podman). A VM backend is planned.",
+    )
+    image: Image | None = None
+    start: list[StartItem] | None = Field(
+        None,
+        description="Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.",
+    )
+    screen: Screen | None = None
+    limits: Limits1 | None = None
+    network: Network | None = Field(
+        "deny",
+        description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.",
+    )
+    allow: list[AllowItem] | None = Field(
+        None, description="Hosts reachable when `network: allowlist`."
+    )
+    files: list[File] | None = Field(
+        None, description="Copied in when the desktop starts. Never a bind mount."
+    )
+
+
 class KnowledgeBases(BaseModel):
     """
     Knowledge bases agents can search and propose to (design/details/knowledge-bases.md). Each base is an OKF bundle plus a rebuildable index, or an external store through an adapter.
@@ -1474,6 +1582,25 @@ class KnowledgeBases(BaseModel):
     )
     defaults: Defaults | None = Field(None, title="Defaults")
     bases: list[KnowledgeBase] | None = Field(None, title="Bases")
+
+
+class Desktops(BaseModel):
+    """
+    Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    max_concurrent: int | None = Field(
+        2,
+        description="Desktops running at once across the workspace. A create past it is refused, not queued.",
+        ge=1,
+        le=20,
+        title="Max concurrent",
+    )
+    profiles: list[DesktopProfile] = Field(..., min_length=1, title="Profiles")
 
 
 class Governance(BaseModel):
@@ -1710,6 +1837,11 @@ class SwarmKitWorkspace(BaseModel):
     command_packs: list[CommandPack] | None = Field(
         None,
         description="Local command packs — the sibling of `mcp_servers` for capabilities that already exist as binaries and would otherwise need a wrapper server written for them.",
+    )
+    desktops: Desktops | None = Field(
+        None,
+        description="Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.",
+        title="Desktops",
     )
     events: list[EventSink] | None = Field(
         None,

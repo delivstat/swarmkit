@@ -1,0 +1,122 @@
+"""The ``desktops`` block of ``workspace.yaml``, read into typed profiles.
+
+The schema is the shape (``workspace.schema.json`` ``$defs/desktops``). This module validates the
+whole workspace against it first, then narrows the block to frozen dataclasses with every default
+filled in, so the rest of the package never sees an optional it has to guess about.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+DEFAULT_BASE = "debian:bookworm-slim"
+
+
+class DesktopsConfigError(ValueError):
+    """The workspace has no usable ``desktops`` block, or it does not validate."""
+
+
+@dataclass(frozen=True)
+class DesktopFile:
+    source: Path  # resolved, and inside the workspace
+    target: str  # absolute path in the desktop
+
+
+@dataclass(frozen=True)
+class DesktopProfile:
+    id: str
+    description: str
+    base: str = DEFAULT_BASE
+    packages: tuple[str, ...] = ()
+    start: tuple[tuple[str, ...], ...] = ()
+    width: int = 1280
+    height: int = 800
+    cpus: float = 2.0
+    memory_mb: int = 2048
+    ttl_seconds: int = 1800
+    network: str = "deny"
+    allow: tuple[str, ...] = ()
+    files: tuple[DesktopFile, ...] = ()
+
+    def summary(self) -> str:
+        """One line an agent reads when choosing a profile."""
+        net = "no network" if self.network == "deny" else f"network: {', '.join(self.allow)}"
+        return (
+            f"{self.id}: {self.description} ({self.width}x{self.height}, {net}, "
+            f"destroyed after {self.ttl_seconds // 60} min)"
+        )
+
+
+@dataclass(frozen=True)
+class DesktopsConfig:
+    workspace_root: Path
+    max_concurrent: int
+    profiles: dict[str, DesktopProfile]
+
+
+def _inside(root: Path, rel: str) -> Path:
+    target = (root / rel).resolve()
+    if target != root and not target.is_relative_to(root):
+        raise DesktopsConfigError(
+            f"desktop file {rel!r} resolves to {target}, outside the workspace {root}"
+        )
+    if not target.is_file():
+        raise DesktopsConfigError(f"desktop file {rel!r} not found at {target}")
+    return target
+
+
+def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
+    image = raw.get("image") or {}
+    screen = raw.get("screen") or {}
+    limits = raw.get("limits") or {}
+    network = raw.get("network") or "deny"
+    allow = tuple(raw.get("allow") or ())
+    if network == "allowlist" and not allow:
+        raise DesktopsConfigError(
+            f"desktop profile {raw['id']!r} has network: allowlist but no hosts in allow"
+        )
+    return DesktopProfile(
+        id=raw["id"],
+        description=raw["description"],
+        base=image.get("base") or DEFAULT_BASE,
+        packages=tuple(image.get("packages") or ()),
+        start=tuple(tuple(argv) for argv in raw.get("start") or ()),
+        width=int(screen.get("width", 1280)),
+        height=int(screen.get("height", 800)),
+        cpus=float(limits.get("cpus", 2)),
+        memory_mb=int(limits.get("memory_mb", 2048)),
+        ttl_seconds=int(limits.get("ttl_seconds", 1800)),
+        network=network,
+        allow=allow,
+        files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
+    )
+
+
+def load_desktops_config(workspace_root: Path | str) -> DesktopsConfig:
+    """Read and validate ``workspace.yaml``; return its desktop profiles with defaults applied."""
+    from swarmkit_schema import validate  # noqa: PLC0415
+
+    root = Path(workspace_root).resolve()
+    path = root / "workspace.yaml"
+    if not path.is_file():
+        raise DesktopsConfigError(f"no workspace.yaml in {root}")
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        validate("workspace", data)
+    except Exception as exc:
+        raise DesktopsConfigError(f"{path} does not validate: {exc}") from exc
+    block = data.get("desktops")
+    if not block:
+        raise DesktopsConfigError(f"{path} declares no desktops: add a `desktops:` block")
+    profiles = {p["id"]: _profile(root, p) for p in block["profiles"]}
+    if len(profiles) != len(block["profiles"]):
+        raise DesktopsConfigError(f"{path}: two desktop profiles share an id")
+    return DesktopsConfig(
+        workspace_root=root,
+        max_concurrent=int(block.get("max_concurrent", 2)),
+        profiles=profiles,
+    )

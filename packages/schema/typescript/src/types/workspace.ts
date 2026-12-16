@@ -24,6 +24,12 @@ export interface SwarmKitWorkspace {
     context_compression?: ContextCompression;
     credentials?:         { [key: string]: CredentialValue };
     /**
+     * Disposable desktops agents may create, operate and destroy through `swarmkit
+     * desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id;
+     * everything else about the desktop is declared here.
+     */
+    desktops?: Desktops;
+    /**
      * Workspace-wide eval settings (design/details/eval-capture.md).
      */
     evals?: Evals;
@@ -287,6 +293,103 @@ export type IdentityEnum = "global" | "per-user";
 export type Source = "env" | "file" | "oauth" | "hashicorp-vault" | "aws-secrets-manager" | "gcp-secret-manager" | "azure-key-vault" | "plugin";
 
 /**
+ * Disposable desktops agents may create, operate and destroy through `swarmkit
+ * desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id;
+ * everything else about the desktop is declared here.
+ */
+export interface Desktops {
+    /**
+     * Desktops running at once across the workspace. A create past it is refused, not queued.
+     */
+    max_concurrent?: number;
+    profiles:        Profile[];
+}
+
+/**
+ * What a desktop may be. The agent names the profile; it never passes an image, a mount or
+ * a network rule.
+ */
+export interface Profile {
+    /**
+     * Hosts reachable when `network: allowlist`.
+     */
+    allow?: string[];
+    /**
+     * `container` (docker or podman). A VM backend is planned.
+     */
+    backend?: ProfileBackend;
+    /**
+     * Shown to the agent in desktop_create's profile list: say what is installed and what the
+     * desktop is for.
+     */
+    description: string;
+    /**
+     * Copied in when the desktop starts. Never a bind mount.
+     */
+    files?:  File[];
+    id:      string;
+    image?:  Image;
+    limits?: ProfileLimits;
+    /**
+     * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
+     * sandbox's egress proxy.
+     */
+    network?: Network;
+    screen?:  Screen;
+    /**
+     * Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.
+     */
+    start?: Array<string[]>;
+}
+
+/**
+ * `container` (docker or podman). A VM backend is planned.
+ */
+export type ProfileBackend = "container";
+
+export interface File {
+    /**
+     * A file inside the workspace.
+     */
+    from: string;
+    /**
+     * An absolute path in the desktop.
+     */
+    to: string;
+}
+
+export interface Image {
+    /**
+     * A Debian or Ubuntu image: the desktop layer is installed with apt.
+     */
+    base?: string;
+    /**
+     * apt packages to install, e.g. [firefox-esr, mousepad].
+     */
+    packages?: string[];
+}
+
+export interface ProfileLimits {
+    cpus?:      number;
+    memory_mb?: number;
+    /**
+     * The desktop is destroyed this long after it was created, whatever the agent does.
+     */
+    ttl_seconds?: number;
+}
+
+/**
+ * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
+ * sandbox's egress proxy.
+ */
+export type Network = "deny" | "allowlist";
+
+export interface Screen {
+    height?: number;
+    width?:  number;
+}
+
+/**
  * Workspace-wide eval settings (design/details/eval-capture.md).
  */
 export interface Evals {
@@ -364,7 +467,7 @@ export interface Governance {
     /**
      * Circuit breaker thresholds. Prevents runaway execution and cost overruns.
      */
-    limits?: Limits;
+    limits?: GovernanceLimits;
     /**
      * §21 open question — default yaml for v1.0.
      */
@@ -425,7 +528,7 @@ export type Trigger = "pre_input" | "post_output" | "checkpoint" | "pre_synthesi
 /**
  * Circuit breaker thresholds. Prevents runaway execution and cost overruns.
  */
-export interface Limits {
+export interface GovernanceLimits {
     /**
      * Maximum estimated LLM cost (USD) per run before abort.
      */

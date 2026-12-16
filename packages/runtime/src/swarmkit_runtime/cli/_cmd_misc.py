@@ -37,6 +37,29 @@ def docs_server(
 deprecated_alias("knowledge-server", "docs-server", docs_server)
 
 
+# ---- desktop-server --------------------------------------------------------
+
+
+@app.command(name="desktop-server")
+def desktop_server(
+    workspace: Annotated[
+        Path,
+        typer.Option(
+            "--workspace",
+            "-w",
+            help="The workspace whose `desktops` block declares the profiles.",
+        ),
+    ] = Path("."),
+) -> None:
+    """Launch the disposable-desktops MCP server (stdio) over the workspace's desktop profiles.
+
+    Agents create, operate and destroy sandboxed desktops through its tools
+    (design/details/disposable-desktops.md)."""
+    from swarmkit_runtime.desktops._server import run_server  # noqa: PLC0415
+
+    run_server(workspace.resolve())
+
+
 # ---- docs-reader ---------------------------------------------------------
 
 

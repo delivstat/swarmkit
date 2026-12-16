@@ -1,0 +1,9 @@
+# The agent picks a profile by reading its description, so every profile needs one.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: bad-desktop-description
+  name: Bad Desktop Description
+desktops:
+  profiles:
+    - id: desk

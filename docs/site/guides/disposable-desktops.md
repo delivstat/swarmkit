@@ -1,0 +1,138 @@
+# Disposable desktops
+
+An agent can create a sandboxed Linux desktop, operate it through screenshots, clicks and typing,
+and destroy it. Use it for work that needs a GUI: an app with no API, a form, or checking what
+something looks like on screen. Added in runtime 1.275.0. The design is
+`design/details/disposable-desktops.md`.
+
+## How it works
+
+The model never touches the desktop directly. It calls tools, and each tool's result carries a
+fresh screenshot:
+
+```text
+model → desktop_create(profile="editor-desk")     ← {"id": "desk-2955440f", "screen": "1024x700"} + screenshot
+model → desktop_click(desk, x=400, y=300)          ← "Clicked left at (400,300)." + screenshot
+model → desktop_key(desk, keys="ctrl+End")
+model → desktop_type(desk, text="Order 7193 approved")
+model → desktop_key(desk, keys="ctrl+s")           ← screenshot: the title bar lost its "*"
+model → desktop_destroy(desk)
+```
+
+- **Eyes:** the server captures the desktop's virtual screen and returns it as an image, which
+  reaches the model on every provider.
+- **Hands:** every click, key and keystroke is an `xdotool` command run inside the desktop. The app
+  can't tell it from a person.
+- **The loop** is SwarmKit's ordinary tool loop. The tools come from an MCP server SwarmKit ships,
+  `swarmkit desktop-server`, so each is an ordinary `mcp_tool` skill with the same policy checks
+  and audit as any other.
+
+## Set it up
+
+**1. Declare what a desktop may be** in `workspace.yaml`. The agent picks a profile by id; it never
+chooses an image, a mount or a network rule.
+
+```yaml
+desktops:
+  max_concurrent: 2                 # across the workspace; a create past it is refused
+  profiles:
+    - id: editor-desk
+      description: The Mousepad text editor with notes.txt open. No network.
+      image:
+        base: debian:bookworm-slim  # Debian or Ubuntu: the desktop layer is installed with apt
+        packages: [mousepad]
+      start:
+        - [mousepad, /home/user/notes.txt]   # an argv, never a shell
+      screen: { width: 1024, height: 700 }
+      limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800 }
+      network: deny                 # or allowlist, with allow: [host, …]
+      files:
+        - { from: fixtures/notes.txt, to: /home/user/notes.txt }   # copied in, never mounted
+```
+
+**2. Add the server** to `mcp_servers`:
+
+```yaml
+mcp_servers:
+  - id: desktops
+    transport: stdio
+    command: ["swarmkit", "desktop-server", "--workspace", "."]
+    permission: cautious
+```
+
+**3. Give an agent the tools** as `mcp_tool` skills, like any other server's tools. An agent that
+should only look gets `desktop_profiles`, `desktop_list` and `desktop_screenshot`, which are marked
+read-only.
+
+The first desktop of a profile builds its image locally, which takes a few minutes. After that a
+desktop starts in about 3 seconds. Docker or podman is required (`SWARMKIT_DESKTOP_RUNTIME` picks
+one).
+
+## The tools
+
+| Tool | Reads or writes | Does |
+| --- | --- | --- |
+| `desktop_profiles()` | read | Lists the profiles: what's installed, the screen, the network and the time limit |
+| `desktop_create(profile)` | write | Starts a desktop; returns its id, screen size and a screenshot |
+| `desktop_list()` | read | This server's desktops and the time each has left |
+| `desktop_screenshot(desktop_id)` | read | A PNG of the screen |
+| `desktop_click(desktop_id, x, y, button?, double?)` | write | Clicks at screenshot pixels |
+| `desktop_type(desktop_id, text)` | write | Types into whatever has focus |
+| `desktop_key(desktop_id, keys)` | write | Presses keys: `Return`, `ctrl+s`, `alt+F4`; several separated by spaces |
+| `desktop_scroll(desktop_id, dy, dx?, x?, y?)` | write | Scrolls by wheel steps |
+| `desktop_destroy(desktop_id)` | write | Destroys the desktop |
+
+Every input tool returns a screenshot unless it's called with `screenshot: false`.
+
+## What keeps it contained
+
+- **The sandbox:** each desktop is a container with all capabilities dropped, no privilege
+  escalation, a process limit, the profile's CPU and memory limits, and a non-root user.
+- **The network:** `deny` means none at all. `allowlist` reaches only the listed hosts, through
+  the same egress proxy as the executor container sandbox.
+- **No host directories:** `files` are copied in, and must come from inside the workspace.
+- **Typing is never a command:** every guest command is an argv. A model that types
+  `; rm -rf / $(id)` puts that text in the editor and nothing runs.
+- **Nothing outlives its time limit.** A desktop is removed when the agent destroys it, when its
+  `ttl_seconds` passes, or when its server exits. If the server is killed instead, the next server
+  started for the workspace removes the desktop.
+
+A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
+content. A VM backend for that is planned.
+
+## Not yet
+
+These come in later slices of the design:
+
+- **Ending with the run.** In `swarmkit serve` a desktop lives until it is destroyed, its time limit
+  passes or the server exits, not when the run that created it ends. Keep `ttl_seconds` short.
+- **Approval gates on desktop actions.** Until then, grant an agent only the desktop tools it may
+  use unattended, or set the server's `permission: readonly` so agents can look but not act.
+  As of 1.275.0, `readonly` is enforced by the default governance provider but not under
+  `governance.provider: agt`, whose shipped policies don't read the tier (#1157). With AGT, limit
+  the desktop tools you grant instead.
+- **Numbered on-screen elements**, running commands, and reading or writing files.
+- **Watching a desktop live**, and the VM backend.
+
+## Try it
+
+```bash
+just demo-desktop                 # scripted over MCP: create, click, type, save, destroy
+just demo-desktop-agent           # a real model does the same task (openrouter, moonshotai/kimi-k3)
+```
+
+```text
+ 1. desktop_profiles({}) -> editor-desk: The Mousepad text editor with notes.txt open, …
+ 2. desktop_create({"profile": "editor-desk"}) -> {
+ 3. desktop_screenshot({"desktop_id": "desk-2955440f"}) -> 1024x700 screen
+ 4. desktop_click({"desktop_id": "desk-2955440f", "x": 400, "y": 300}) -> Clicked left at (400,300).
+ 5. desktop_key({"desktop_id": "desk-2955440f", "keys": "ctrl+End"}) -> Pressed ctrl+End.
+ 6. desktop_type({"desktop_id": "desk-2955440f", "text": "Order 7193 approved"}) -> Typed 19 characters.
+ 7. desktop_key({"desktop_id": "desk-2955440f", "keys": "ctrl+s"}) -> Pressed ctrl+s.
+ 8. desktop_screenshot({"desktop_id": "desk-2955440f"}) -> 1024x700 screen
+ 9. DONE: The task is complete. …
+model=moonshotai/kimi-k3 time=32s cost=$0.0188
+notes.txt in the desktop: 'Notes\nOrder 7193 approved'
+desktops left running after the server exited: 0
+PASS
+```

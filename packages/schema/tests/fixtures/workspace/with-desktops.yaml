@@ -1,0 +1,30 @@
+# Disposable desktops (design/details/disposable-desktops.md): two profiles, one with no network
+# and one that may reach a single host through the egress proxy.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: desktops-workspace
+  name: Desktops Workspace
+desktops:
+  max_concurrent: 2
+  profiles:
+    - id: editor-desk
+      description: Mousepad on a 1280x800 screen. No network.
+      image:
+        base: debian:bookworm-slim
+        packages: [mousepad]
+      start:
+        - [mousepad]
+      screen: { width: 1280, height: 800 }
+      limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800 }
+      network: deny
+      files:
+        - { from: fixtures/form.txt, to: /home/user/form.txt }
+    - id: docs-browser
+      description: Firefox that can reach the project docs and nothing else.
+      image:
+        packages: [firefox-esr]
+      start:
+        - [firefox-esr, "https://docs.example.org"]
+      network: allowlist
+      allow: [docs.example.org]

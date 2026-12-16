@@ -29,6 +29,7 @@ EXPECTED = [
     "gaps",
     "docs-pack",
     "docs-server",
+    "desktop-server",
     "init",
     # hidden aliases of docs-pack / docs-server since 1.273.0 (#1134)
     "knowledge-pack",

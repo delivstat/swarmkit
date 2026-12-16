@@ -64,29 +64,36 @@ desktops:
   profiles:
     - id: browser-desk
       description: Firefox and a text editor on a 1280x800 screen. No network.
-      backend: container        # container | vm
+      backend: container        # container (the VM backend comes in slice 6)
       image:                    # built locally, content-addressed (SwarmKit publishes no image)
         base: debian:bookworm-slim
-        install: [firefox-esr, mousepad]
+        packages: [firefox-esr, mousepad]
+      start:                    # started once the desktop is up, each an argv, never a shell
+        - [mousepad, /home/user/form.txt]
       screen: { width: 1280, height: 800 }
-      limits: { cpus: 2, memory: 2g, ttl: 30m }
+      limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800 }
       network: deny             # deny | allowlist (the executor sandbox's _egress)
       allow: []
       files:                    # copied in at create; never a bind mount of a host directory
         - { from: fixtures/form.txt, to: /home/user/form.txt }
-      watch: true               # a noVNC view on localhost, so a person can watch
-      approve: [create, exec]   # actions that wait for a person (see Governance)
+      watch: true               # slice 7: a noVNC view on localhost, so a person can watch
+      approve: [create, exec]   # slice 3: actions that wait for a person (see Governance)
 ```
 
-`image` takes the same three front-ends as the executor sandbox's `build` (`base + install`, an
-inline Dockerfile, or a Dockerfile path), lowered by `_image.py::resolve_dockerfile`. The server adds
-the desktop layer on top: Xvfb, a small window manager, the in-guest input tool (`xdotool`), a
-screenshot tool, AT-SPI for elements, and noVNC when `watch` is on.
+**As built in slice 2 (1.275.0):** `image` is a Debian or Ubuntu `base` plus apt `packages`, each
+checked to be a package name and nothing else. The server adds the desktop layer on top: Xvfb, a
+small window manager, `xdotool`, a screenshot tool and the accessibility bus. Limits are whole
+numbers in the schema's own units (`memory_mb`, `ttl_seconds`), matching `timeout_seconds`
+elsewhere in `workspace.yaml`. `watch` and `approve` are added to the schema with the slices that
+implement them, so a workspace can't declare a promise nothing keeps. The three build front-ends of
+the executor sandbox (an inline Dockerfile or a Dockerfile path) can follow if a profile needs more
+than packages.
 
 ### The tools
 
 | Tool | Effects | Does |
 | --- | --- | --- |
+| `desktop_profiles()` | read | The profiles, one line each: what's installed, screen, network, time limit |
 | `desktop_create(profile)` | write | Starts a desktop and returns its id, screen size and, with `watch`, the noVNC URL |
 | `desktop_list()` | read | Lists this run's desktops |
 | `desktop_screenshot(id)` | read | Returns an MCP `ImageContent` PNG, plus its size as text |
@@ -144,15 +151,19 @@ screenshots alone and never asked for `elements`.
 
 ## Lifecycle: nothing outlives its run
 
-- **Leases.** Each desktop is created with a lease: the run id, the profile's `ttl`, and the
-  workspace. The container (or VM) carries labels `swarmkit.desktop=<id>`, `swarmkit.run=<run id>`.
-- **Three ways it ends:**
+- **Leases.** Each desktop carries its lease as container labels: `swarmkit.desktop=<id>`, the
+  workspace, the owning server (`host:pid`), the profile, and the expiry time.
+- **How it ends:**
   - the agent calls `desktop_destroy`;
-  - the run ends, however it ends (finished, failed, cancelled): the runtime asks the server to
-    destroy that run's desktops;
-  - the TTL passes, and the server's reaper destroys it.
-- **Orphans.** When the server starts, it destroys every labelled desktop whose run is no longer
-  active, so a killed runtime leaks nothing past its next start.
+  - the TTL passes, and the reaper (every 15 s) destroys it, whichever server owns it;
+  - the server that created it exits, and removes everything it owns;
+  - the server was killed instead, and the next server started for the workspace removes every
+    desktop whose owner process is gone (on this host) or whose time is up;
+  - **slice 3:** the run that created it ends, however it ends. This needs the runtime to pass the
+    run id to the server with each call and to tell it when a run ends. Until then, in
+    `swarmkit serve`, where one MCP server outlives many runs, the TTL is the bound.
+- **Orphans.** Because the lease is on the container, cleaning up never depends on one process's
+  memory. A killed server's desktop is removed by the next one's sweep (tested with `kill -9`).
 - **Limits.** `max_concurrent` per workspace. `create` past it is refused with the reason, not queued.
 
 ## Governance
@@ -208,11 +219,12 @@ and the same on the portal.
 ## PR slices
 
 1. **This note.**
-2. **The container backend and the server core:** create, list, screenshot, click, type, key, scroll,
-   destroy; leases, TTL, reaper and the orphan sweep; `deny` / `allowlist` network. The
-   `desktops` block in the schema.
-3. **Governance:** scopes, effects, approval gates, audit events, and screenshots through
-   `ArtifactService`.
+2. **The container backend and the server core** (shipped, 1.275.0): profiles, create, list,
+   screenshot, click, type, key, scroll, destroy; leases, TTL, reaper and the orphan sweep;
+   `deny` / `allowlist` network. The `desktops` block in the schema.
+3. **Governance:** scopes, effects, approval gates, audit events, screenshots through
+   `ArtifactService`, and ending desktops with their run. It depends on #1157: the `readonly` and
+   `strict` tiers are enforced only by the default governance provider today, not under AGT.
 4. **Elements, exec and files.**
 5. **The reference workspace (#1149):** a form filled and saved behind an approval, with the same
    topology run on a frontier model and a cheap one, results recorded.

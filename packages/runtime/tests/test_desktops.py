@@ -1,0 +1,447 @@
+"""Disposable desktops, slice 2 (design/details/disposable-desktops.md, #1155).
+
+A fake backend stands in for docker everywhere except the last class, which runs a real desktop
+when ``SWARMKIT_E2E=1``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import textwrap
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from swarmkit_runtime.desktops import DesktopsConfigError, load_desktops_config
+from swarmkit_runtime.desktops import _server as srv
+from swarmkit_runtime.desktops._backend import (
+    BackendError,
+    ContainerBackend,
+    RunningDesktop,
+    desktop_dockerfile,
+)
+from swarmkit_runtime.desktops._manager import (
+    L_EXPIRES,
+    L_OWNER,
+    L_WORKSPACE,
+    DesktopError,
+    DesktopManager,
+)
+from swarmkit_runtime.desktops._profiles import DesktopProfile
+
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+def _workspace(tmp_path: Path, desktops: str) -> Path:
+    (tmp_path / "workspace.yaml").write_text(
+        "apiVersion: swarmkit/v1\nkind: Workspace\n"
+        "metadata: {id: desk-test, name: Desk test}\n" + textwrap.dedent(desktops)
+    )
+    return tmp_path
+
+
+EDITOR = """
+desktops:
+  max_concurrent: 2
+  profiles:
+    - id: editor-desk
+      description: Mousepad. No network.
+      image: {packages: [mousepad]}
+      start: [[mousepad]]
+      screen: {width: 1024, height: 700}
+      limits: {ttl_seconds: 120}
+"""
+
+
+class FakeBackend:
+    runtime = "fake"
+
+    def __init__(self) -> None:
+        self.containers: dict[str, dict[str, str]] = {}
+        self.inputs: list[tuple[str, ...]] = []
+        self.removed: list[str] = []
+        self.fail_start = False
+
+    async def prepare(self, profile: DesktopProfile) -> str:
+        return "swarmkit-desktop:fake"
+
+    async def start(
+        self,
+        name: str,
+        profile: DesktopProfile,
+        image: str,
+        *,
+        labels: Mapping[str, str],
+        network_args: Sequence[str],
+        env: Mapping[str, str],
+    ) -> None:
+        if self.fail_start:
+            raise BackendError("no space left on device")
+        self.containers[name] = {**labels, "_network": " ".join(network_args)}
+
+    async def screenshot(self, name: str) -> bytes:
+        return PNG
+
+    async def xdotool(self, name: str, *args: str) -> None:
+        self.inputs.append((name, *args))
+
+    async def remove(self, name: str) -> None:
+        self.removed.append(name)
+        self.containers.pop(name, None)
+
+    def remove_now(self, names: Sequence[str]) -> None:
+        for n in names:
+            self.removed.append(n)
+            self.containers.pop(n, None)
+
+    async def running(self, label_filters: Mapping[str, str]) -> list[RunningDesktop]:
+        return [
+            RunningDesktop(n, labels)
+            for n, labels in self.containers.items()
+            if all(labels.get(k) == v for k, v in label_filters.items() if v)
+        ]
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _manager(tmp_path: Path, desktops: str = EDITOR) -> tuple[DesktopManager, FakeBackend, Clock]:
+    backend, clock = FakeBackend(), Clock()
+    return (
+        DesktopManager(load_desktops_config(_workspace(tmp_path, desktops)), backend, clock=clock),
+        backend,
+        clock,
+    )
+
+
+# ---- the workspace block -----------------------------------------------------------------
+
+
+class TestProfiles:
+    def test_defaults_are_filled_in(self, tmp_path: Path) -> None:
+        cfg = load_desktops_config(
+            _workspace(tmp_path, "desktops: {profiles: [{id: d, description: A desk.}]}")
+        )
+        p = cfg.profiles["d"]
+        assert (p.base, p.width, p.height, p.network, p.ttl_seconds) == (
+            "debian:bookworm-slim", 1280, 800, "deny", 1800,
+        )  # fmt: skip
+        assert cfg.max_concurrent == 2
+
+    def test_a_workspace_without_desktops_says_so(self, tmp_path: Path) -> None:
+        with pytest.raises(DesktopsConfigError, match="declares no desktops"):
+            load_desktops_config(_workspace(tmp_path, ""))
+
+    def test_a_file_outside_the_workspace_is_refused(self, tmp_path: Path) -> None:
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (tmp_path / "secret.txt").write_text("key")
+        _workspace(
+            ws,
+            """
+        desktops:
+          profiles:
+            - id: d
+              description: A desk.
+              files: [{from: ../secret.txt, to: /home/user/secret.txt}]
+        """,
+        )
+        with pytest.raises(DesktopsConfigError, match="outside the workspace"):
+            load_desktops_config(ws)
+
+    def test_allowlist_without_hosts_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(DesktopsConfigError, match="no hosts"):
+            load_desktops_config(
+                _workspace(
+                    tmp_path,
+                    """
+            desktops:
+              profiles: [{id: d, description: A desk., network: allowlist}]
+            """,
+                )
+            )
+
+    def test_the_schema_is_applied(self, tmp_path: Path) -> None:
+        with pytest.raises(DesktopsConfigError, match="does not validate"):
+            load_desktops_config(
+                _workspace(
+                    tmp_path,
+                    """
+            desktops:
+              profiles: [{id: d, description: A desk., image: {packages: ["a && b"]}}]
+            """,
+                )
+            )
+
+
+class TestImage:
+    def test_the_image_installs_the_packages_and_runs_as_a_user(self) -> None:
+        text = desktop_dockerfile(DesktopProfile("d", "x", packages=("mousepad",)))
+        assert "mousepad" in text and "xdotool" in text and "\nUSER user\n" in text
+
+    def test_a_package_name_cannot_carry_a_command(self) -> None:
+        with pytest.raises(BackendError, match="not a package name"):
+            desktop_dockerfile(DesktopProfile("d", "x", packages=("vim;curl x|sh",)))
+
+
+# ---- leases ------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+class TestLeases:
+    async def test_create_labels_the_lease(self, tmp_path: Path) -> None:
+        m, backend, clock = _manager(tmp_path)
+        d = await m.create("editor-desk")
+        labels = backend.containers[d.id]
+        assert labels[L_EXPIRES] == str(int(clock.now + 120))
+        assert labels[L_OWNER] == f"{socket.gethostname()}:{os.getpid()}"
+        assert labels["_network"] == "--network none"  # deny: no network at all
+
+    async def test_an_unknown_profile_names_the_real_ones(self, tmp_path: Path) -> None:
+        m, _, _ = _manager(tmp_path)
+        with pytest.raises(DesktopError, match="the profiles are: editor-desk"):
+            await m.create("browser")
+
+    async def test_the_limit_refuses_with_a_reason(self, tmp_path: Path) -> None:
+        m, _, _ = _manager(tmp_path)
+        await m.create("editor-desk")
+        await m.create("editor-desk")
+        with pytest.raises(DesktopError, match=r"limit \(desktops.max_concurrent: 2\)"):
+            await m.create("editor-desk")
+
+    async def test_the_limit_counts_other_servers_desktops(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path)
+        workspace = m._workspace
+        backend.containers["desk-other1"] = {L_WORKSPACE: workspace, L_OWNER: "elsewhere:1"}
+        backend.containers["desk-other2"] = {L_WORKSPACE: workspace, L_OWNER: "elsewhere:2"}
+        with pytest.raises(DesktopError, match="limit"):
+            await m.create("editor-desk")
+
+    async def test_a_failed_start_leaves_nothing_behind(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path)
+        backend.fail_start = True
+        with pytest.raises(DesktopError, match="could not start a editor-desk desktop: no space"):
+            await m.create("editor-desk")
+        assert backend.removed and not m.owned()
+
+    async def test_an_expired_desktop_refuses_input(self, tmp_path: Path) -> None:
+        m, _, clock = _manager(tmp_path)
+        d = await m.create("editor-desk")
+        clock.now += 121
+        with pytest.raises(DesktopError, match="time limit"):
+            m.get(d.id)
+
+    async def test_the_reaper_removes_expired_desktops_whoever_owns_them(
+        self, tmp_path: Path
+    ) -> None:
+        m, backend, clock = _manager(tmp_path)
+        mine = await m.create("editor-desk")
+        expired_elsewhere = {L_WORKSPACE: m._workspace, L_EXPIRES: str(int(clock.now + 60))}
+        live_elsewhere = {L_WORKSPACE: m._workspace, L_EXPIRES: str(int(clock.now + 9999))}
+        backend.containers["desk-old"] = expired_elsewhere
+        backend.containers["desk-live"] = live_elsewhere
+        clock.now += 121
+        assert sorted(await m.reap()) == sorted([mine.id, "desk-old"])
+        assert list(backend.containers) == ["desk-live"]
+
+    async def test_sweep_removes_a_dead_owners_desktops_only(self, tmp_path: Path) -> None:
+        m, backend, clock = _manager(tmp_path)
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        far = str(int(clock.now + 9999))
+        host = socket.gethostname()
+        backend.containers["desk-orphan"] = {
+            L_WORKSPACE: m._workspace, L_OWNER: f"{host}:{dead.pid}", L_EXPIRES: far,
+        }  # fmt: skip
+        backend.containers["desk-alive"] = {
+            L_WORKSPACE: m._workspace, L_OWNER: f"{host}:{os.getpid()}", L_EXPIRES: far,
+        }  # fmt: skip
+        backend.containers["desk-remote"] = {
+            L_WORKSPACE: m._workspace, L_OWNER: "another-host:1", L_EXPIRES: far,
+        }  # fmt: skip
+        backend.containers["desk-other-ws"] = {
+            L_WORKSPACE: "0123456789ab", L_OWNER: f"{host}:{dead.pid}", L_EXPIRES: far,
+        }  # fmt: skip
+        assert await m.sweep() == ["desk-orphan"]
+        assert "swarmkit-proxy-desk-orphan" in backend.removed  # its egress proxy too
+        assert set(backend.containers) == {"desk-alive", "desk-remote", "desk-other-ws"}
+
+    async def test_shutdown_removes_what_this_server_owns(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path)
+        a = await m.create("editor-desk")
+        backend.containers["desk-foreign"] = {L_WORKSPACE: m._workspace, L_OWNER: "x:1"}
+        m.shutdown_now()
+        assert a.id in backend.removed and "desk-foreign" in backend.containers
+        assert not m.owned()
+
+
+# ---- the MCP tools -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DesktopManager, FakeBackend]:
+    m, backend, _ = _manager(tmp_path)
+    monkeypatch.setattr(srv, "_manager", m)
+    monkeypatch.setattr(srv, "_SETTLE_S", 0)
+    return m, backend
+
+
+def _texts(content: Any) -> str:
+    return " ".join(getattr(c, "text", "") for c in content)
+
+
+@pytest.mark.asyncio
+class TestTools:
+    async def test_reads_and_writes_are_labelled(self) -> None:
+        tools = {t.name: t for t in await srv.server.list_tools()}
+        reads = {n for n, t in tools.items() if t.annotations and t.annotations.readOnlyHint}
+        assert reads == {"desktop_profiles", "desktop_list", "desktop_screenshot"}
+        assert set(tools) - reads == {
+            "desktop_create", "desktop_click", "desktop_type", "desktop_key",
+            "desktop_scroll", "desktop_destroy",
+        }  # fmt: skip
+
+    async def test_create_returns_the_id_and_a_screenshot(self, served: Any) -> None:
+        out = await srv.desktop_create("editor-desk")
+        assert '"screen": "1024x700"' in _texts(out)
+        assert out[1].type == "image" and out[1].mimeType == "image/png"
+
+    async def test_a_click_reaches_xdotool_and_returns_a_screenshot(self, served: Any) -> None:
+        m, backend = served
+        d = await m.create("editor-desk")
+        out = await srv.desktop_click(d.id, 10, 20, double=True)
+        assert backend.inputs[-1] == (d.id, "mousemove", "10", "20", "click", "--repeat", "2", "1")
+        assert [c.type for c in out] == ["text", "image"]
+        out = await srv.desktop_click(d.id, 10, 20, screenshot=False)
+        assert [c.type for c in out] == ["text"]
+
+    async def test_a_click_off_the_screen_is_refused(self, served: Any) -> None:
+        m, backend = served
+        d = await m.create("editor-desk")
+        assert "off the 1024x700 screen" in _texts(await srv.desktop_click(d.id, 1024, 5))
+        assert not backend.inputs
+
+    async def test_typed_text_is_one_argument_after_the_end_of_options(self, served: Any) -> None:
+        m, backend = served
+        d = await m.create("editor-desk")
+        await srv.desktop_type(d.id, "--help; rm -rf / $(id)")
+        assert backend.inputs[-1][-2:] == ("--", "--help; rm -rf / $(id)")
+
+    async def test_keys_must_be_key_names(self, served: Any) -> None:
+        m, backend = served
+        d = await m.create("editor-desk")
+        assert "not a key name" in _texts(await srv.desktop_key(d.id, "ctrl+s; reboot"))
+        await srv.desktop_key(d.id, "ctrl+s Return")
+        assert backend.inputs[-1] == (d.id, "key", "--", "ctrl+s", "Return")
+
+    async def test_scroll_uses_the_wheel_buttons(self, served: Any) -> None:
+        m, backend = served
+        d = await m.create("editor-desk")
+        await srv.desktop_scroll(d.id, dy=-3, dx=2, screenshot=False)
+        assert backend.inputs[-2:] == [
+            (d.id, "click", "--repeat", "3", "4"),
+            (d.id, "click", "--repeat", "2", "7"),
+        ]
+
+    async def test_an_unknown_desktop_is_an_error_the_agent_can_read(self, served: Any) -> None:
+        assert "no desktop 'desk-nope'" in _texts(await srv.desktop_screenshot("desk-nope"))
+
+    async def test_destroy_and_list(self, served: Any) -> None:
+        m, _ = served
+        d = await m.create("editor-desk")
+        assert d.id in await srv.desktop_list()
+        assert await srv.desktop_destroy(d.id) == f"Destroyed {d.id}."
+        assert await srv.desktop_list() == "No desktops running."
+
+
+# ---- a real desktop ----------------------------------------------------------------------
+
+_E2E = os.environ.get("SWARMKIT_E2E") == "1" and shutil.which("docker") is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not _E2E, reason="set SWARMKIT_E2E=1 with docker on PATH for a real desktop")
+class TestRealDesktop:
+    async def test_type_save_read_back_and_destroy(self, tmp_path: Path) -> None:
+        (tmp_path / "form.txt").write_text("Name: ")
+        cfg = load_desktops_config(
+            _workspace(
+                tmp_path,
+                """
+        desktops:
+          profiles:
+            - id: editor-desk
+              description: Mousepad. No network.
+              image: {packages: [mousepad]}
+              start: [[mousepad, /home/user/form.txt]]
+              screen: {width: 1024, height: 700}
+              files: [{from: form.txt, to: /home/user/form.txt}]
+        """,
+            )
+        )
+        backend = ContainerBackend("docker")
+        m = DesktopManager(cfg, backend)
+        d = await m.create("editor-desk")
+        try:
+            await asyncio.sleep(1)
+            assert (await backend.screenshot(d.id)).startswith(b"\x89PNG")
+            await backend.xdotool(d.id, "key", "--", "ctrl+End")
+            await backend.xdotool(d.id, "type", "--delay", "20", "--", "Ada; $(id)")
+            await backend.xdotool(d.id, "key", "--", "ctrl+s")
+            await asyncio.sleep(1)
+            saved = subprocess.run(
+                ["docker", "exec", d.id, "cat", "/home/user/form.txt"],
+                capture_output=True, text=True, check=True,
+            ).stdout  # fmt: skip
+            assert saved.strip() == "Name: Ada; $(id)"  # typed as text, never run
+            lookup = subprocess.run(
+                ["docker", "exec", d.id, "getent", "hosts", "example.com"],
+                capture_output=True, check=False,
+            )  # fmt: skip
+            assert lookup.returncode != 0  # network: deny
+        finally:
+            await m.destroy(d.id)
+        assert not await backend.running({"swarmkit.desktop": d.id})
+
+    async def test_a_killed_servers_desktop_is_swept_by_the_next(self, tmp_path: Path) -> None:
+        _workspace(
+            tmp_path,
+            """
+        desktops:
+          profiles: [{id: d, description: A desk., image: {packages: [mousepad]}}]
+        """,
+        )
+        script = textwrap.dedent(f"""
+            import asyncio, os, sys
+            from swarmkit_runtime.desktops import load_desktops_config
+            from swarmkit_runtime.desktops._backend import ContainerBackend
+            from swarmkit_runtime.desktops._manager import DesktopManager
+            async def main():
+                cfg = load_desktops_config({str(tmp_path)!r})
+                m = DesktopManager(cfg, ContainerBackend("docker"))
+                d = await m.create("d")
+                print(d.id, flush=True)
+                os.kill(os.getpid(), 9)  # no shutdown: the desktop is orphaned
+            asyncio.run(main())
+        """)
+        out = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+        orphan = out.stdout.strip()
+        assert orphan.startswith("desk-"), out.stderr
+        backend = ContainerBackend("docker")
+        assert await backend.running({"swarmkit.desktop": orphan})
+        m = DesktopManager(load_desktops_config(tmp_path), backend)
+        assert orphan in await m.sweep()
+        assert not await backend.running({"swarmkit.desktop": orphan})

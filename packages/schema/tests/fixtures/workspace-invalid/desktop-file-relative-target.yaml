@@ -1,0 +1,13 @@
+# A file is copied to an absolute path in the desktop; a relative one would depend on whatever
+# directory the copy happened to run in.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: bad-desktop-file
+  name: Bad Desktop File
+desktops:
+  profiles:
+    - id: desk
+      description: A desktop.
+      files:
+        - { from: notes.txt, to: home/user/notes.txt }
