@@ -1,6 +1,6 @@
 # HTTP API
 
-Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 121 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
+Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 122 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
 
 Paths are relative to the server root. `{...}` segments are path parameters.
 
@@ -36,6 +36,7 @@ Paths are relative to the server root. `{...}` segments are path parameters.
 | `POST` | `/review/{item_id}/answer` | Answer a question a run asked; a bare integer selects one of its options. |
 | `POST` | `/review/{item_id}/approve` | Approve a pending review item as the authenticated caller. |
 | `POST` | `/review/{item_id}/reject` | Reject a pending review item as the authenticated caller. |
+| `POST` | `/review/{item_id}/request-changes` | Ask for a change to a pending tool call: not this, but something like it. |
 | `POST` | `/review/{item_id}/resolve` | Resolve a multi-party approval role-task as the authenticated caller — or, when a fleet |
 
 ## Artifacts

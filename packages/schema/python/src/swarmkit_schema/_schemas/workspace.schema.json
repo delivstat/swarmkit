@@ -241,6 +241,25 @@
         }
       }
     },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a `strict` call does while it waits for a person. See design/details/resumable-approvals.md.",
+      "properties": {
+        "inline_wait_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 60,
+          "description": "How long the call waits in place for an answer before the run parks (or, where it can't park, is denied). 60 suits someone watching the run; 0 parks at once, which suits unattended runs."
+        },
+        "park": {
+          "type": "boolean",
+          "default": true,
+          "description": "Park the run when nobody answers inline, and resume it at the same call once the review item is resolved. Off: an unanswered call is denied after the inline wait, as before 1.276."
+        }
+      }
+    },
     "storage": {
       "$ref": "#/$defs/storage"
     },

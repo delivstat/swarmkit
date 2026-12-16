@@ -1,6 +1,6 @@
 ---
 title: Resumable approvals, and what a reviewer's answer does to the flow
-status: proposed
+status: slice 2 shipped (runtime 1.276.0); slices 3–4 to come
 issue: "#1165"
 ---
 
@@ -75,8 +75,11 @@ approvals:
 
 ### 2. Saving and restoring the loop's place
 
-When a tool call parks, the tool loop writes a **parked turn** through `StorageService` (so it lives
-where the workspace's runs live, file or object store), keyed by `run_id` and `agent_id`:
+When a tool call parks, the agent's node writes a **parked turn** to
+`.swarmkit/parked/<run_id>/<agent_id>.json`, next to the review inbox it waits on. *(As built: the
+note first said `StorageService`, which resolves store targets but has no blob API; the parked turn is
+workspace state like the inbox, so it lives beside it. One file per agent per run is all a run can
+have parked, and it's deleted before the resumed call runs, so a crash can't run that call twice.)*
 
 ```json
 {
@@ -100,7 +103,8 @@ the conversation and the call are exactly what the person approved. Then it runs
 may itself park, and the loop carries on.
 
 Screenshots in the messages are stored as references through `ArtifactService`, not inline, so a
-parked turn stays small and an image is stored once.
+parked turn stays small and an image is stored once. *(Slice 4: until then a parked turn holds its
+images inline.)*
 
 **Re-entry rules for the parked call**, the same shape as the funnel gate's:
 

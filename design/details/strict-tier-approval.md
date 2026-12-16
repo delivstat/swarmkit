@@ -36,7 +36,8 @@ model path, the harness gateway, both MCP front doors and the invoke route), not
    A policy denial ends it: nobody is asked to approve a call that policy refuses.
 5. **`strict`:** the call goes to the workspace's review inbox as a `ReviewItem` showing the server,
    tool, agent, run and arguments, and waits for `approved` or `rejected`. The wait is bounded
-   (300 s); a timeout is a denial, so a run never hangs. Request and response are audited
+   (300 s); a timeout is a denial, so a run never hangs. *(Superseded in 1.276.0 by
+   `resumable-approvals.md`: a short inline wait, then the run parks.)* Request and response are audited
    (`mcp.approval_requested`, `mcp.approval_response`, with the responder).
    No inbox (a manager built without one) is a denial: `strict` fails closed.
 

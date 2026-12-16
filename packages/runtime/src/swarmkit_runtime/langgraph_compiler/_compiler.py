@@ -9,6 +9,7 @@ import logging
 import os
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -17,11 +18,13 @@ from langgraph.graph.state import CompiledStateGraph
 from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime._stop_requests import stop_requested
 from swarmkit_runtime.governance import AuditEvent, DecisionSkillBinding, GovernanceProvider
-from swarmkit_runtime.model_providers import Message, MockModelProvider
+from swarmkit_runtime.mcp._approvals import parking_enabled
+from swarmkit_runtime.model_providers import CompletionResponse, Message, MockModelProvider
 from swarmkit_runtime.model_providers._registry import ModelProviderProtocol, ProviderRegistry
 from swarmkit_runtime.resolver import ResolvedAgent, ResolvedTopology
 from swarmkit_runtime.trace import AgentStep, RunTrace
 
+from . import _parked as _parked_store
 from ._dag import _has_dag_deps, _run_dag  # noqa: F401
 from ._decision_gate import evaluate_post_output
 from ._delegation import _dispatch_response
@@ -37,6 +40,7 @@ from ._helpers import (
     _record_completion,
 )
 from ._output_gov import _finalize_text_result, _validate_and_correct  # noqa: F401
+from ._parked import ToolApprovalDeferredError, TurnParked
 from ._prompts import (
     _build_completion_request,
     _build_prompt_messages,
@@ -44,6 +48,7 @@ from ._prompts import (
     _build_tools,
     _get_completed_children,
 )
+from ._resume_turn import resume_parked_turn
 from ._run_context import (
     current_parent_agent,
     reset_parent_agent,
@@ -448,8 +453,21 @@ def _build_agent_node(  # noqa: PLR0915
         if _verbose:
             _log_verbose_request(agent_id, model_name, tools, messages)
 
-        request = _build_completion_request(model_name, messages, system_prompt, tools, agent)
-        response = await model_provider.complete(request)
+        # A turn parked on a person's approval resumes HERE, before any model call: the model
+        # isn't asked again for the turn the person approved (resumable-approvals.md §2).
+        _run_for_park = current_run_id()
+        _root_for_park = Path(workspace_root) if workspace_root else None
+        _can_park = bool(_run_for_park) and _root_for_park is not None
+        _parked_turn = (
+            _parked_store.load(_root_for_park, _run_for_park, agent_id)  # type: ignore[arg-type]
+            if _can_park
+            else None
+        )
+        if _parked_turn is None:
+            request = _build_completion_request(model_name, messages, system_prompt, tools, agent)
+            response = await model_provider.complete(request)
+        else:
+            response = _parked_turn.response  # zero usage: it was paid for before the park
 
         _trace_step = AgentStep(
             agent_id=agent_id,
@@ -472,27 +490,60 @@ def _build_agent_node(  # noqa: PLR0915
             _log_verbose_response(response)
 
         # ---- retry / delegation / tool-loop dispatch -----------------
-        result = await _dispatch_response(
-            response,
-            agent,
-            agent_id,
-            messages,
-            tools,
-            model_name,
-            system_prompt,
-            model_provider,
-            mcp_manager,
-            command_packs,
-            governance,
-            _verbose,
-            state=state,
-            all_agents=all_agents,
-            provider_registry=provider_registry,
-            planning_config=_planning,
-            synthesis_config=_synthesis,
-            tool_model_name=_tool_model_name,
-            tool_model_provider=_tool_model_provider,
-        )
+        result: dict[str, Any] | tuple[CompletionResponse, list[Message]]
+        try:
+            with parking_enabled(_can_park):
+                if _parked_turn is not None:
+                    result = await resume_parked_turn(
+                        _parked_turn,
+                        agent=agent,
+                        agent_id=agent_id,
+                        tools=tools,
+                        model_name=model_name,
+                        system_prompt=system_prompt,
+                        model_provider=model_provider,
+                        mcp_manager=mcp_manager,
+                        command_packs=command_packs,
+                        governance=governance,
+                        verbose=_verbose,
+                        workspace_root=_root_for_park,  # type: ignore[arg-type]
+                        run_id=_run_for_park or "",
+                        tool_model_name=_tool_model_name,
+                        tool_model_provider=_tool_model_provider,
+                    )
+                else:
+                    result = await _dispatch_response(
+                        response,
+                        agent,
+                        agent_id,
+                        messages,
+                        tools,
+                        model_name,
+                        system_prompt,
+                        model_provider,
+                        mcp_manager,
+                        command_packs,
+                        governance,
+                        _verbose,
+                        state=state,
+                        all_agents=all_agents,
+                        provider_registry=provider_registry,
+                        planning_config=_planning,
+                        synthesis_config=_synthesis,
+                        tool_model_name=_tool_model_name,
+                        tool_model_provider=_tool_model_provider,
+                    )
+        except TurnParked as parked:
+            # Save the turn's place, then park the run: the job goes `deferred`, and resolving the
+            # review item resumes it at this call.
+            _parked_store.save(_root_for_park, _run_for_park, agent_id, parked)  # type: ignore[arg-type]
+            reset_parent_agent(_parent_token)
+            raise ToolApprovalDeferredError(
+                agent_id, parked.parked.tool_name or "", parked.review_id
+            ) from None
+        except ToolApprovalDeferredError:
+            reset_parent_agent(_parent_token)
+            raise
         if isinstance(result, dict):
             _elapsed = (datetime.now(tz=UTC) - _start).total_seconds()
             _output = result.get("output", "")

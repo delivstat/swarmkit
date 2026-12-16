@@ -1,0 +1,10 @@
+# A `strict` call waits 30 s in place for an answer, then the run parks until a person resolves it
+# (design/details/resumable-approvals.md).
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: approvals-workspace
+  name: Approvals Workspace
+approvals:
+  inline_wait_seconds: 30
+  park: true

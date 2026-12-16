@@ -245,7 +245,8 @@ implementation:
 
 Under `permission: strict`, each call waits in the workspace's review inbox, with its input shown,
 until a person approves or rejects it (`swarmkit review approve|reject <id>`, or the portal), as
-for an MCP server's tools. No answer within 300 s is a denial.
+for an MCP server's tools. If nobody answers inline, the run parks and resumes at the call once
+someone does ([approvals that wait](workspace.md#approvals-that-wait)).
 
 The tool the model sees takes `{input, context?}` and returns the other agent's answer as text.
 

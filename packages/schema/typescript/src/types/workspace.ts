@@ -9,6 +9,11 @@
 export interface SwarmKitWorkspace {
     apiVersion: APIVersion;
     /**
+     * What a `strict` call does while it waits for a person. See
+     * design/details/resumable-approvals.md.
+     */
+    approvals?: Approvals;
+    /**
      * Controls whether the bundled swarmkit:author:* topologies are exposed by `swarmkit serve`
      * for this workspace. Default: not exposed. An exposed authoring topology lets any chat
      * client that can reach the serve process propose writes to this workspace via the
@@ -74,6 +79,25 @@ export interface SwarmKitWorkspace {
 }
 
 export type APIVersion = "swarmkit/v1";
+
+/**
+ * What a `strict` call does while it waits for a person. See
+ * design/details/resumable-approvals.md.
+ */
+export interface Approvals {
+    /**
+     * How long the call waits in place for an answer before the run parks (or, where it can't
+     * park, is denied). 60 suits someone watching the run; 0 parks at once, which suits
+     * unattended runs.
+     */
+    inline_wait_seconds?: number;
+    /**
+     * Park the run when nobody answers inline, and resume it at the same call once the review
+     * item is resolved. Off: an unanswered call is denied after the inline wait, as before
+     * 1.276.
+     */
+    park?: boolean;
+}
 
 /**
  * Controls whether the bundled swarmkit:author:* topologies are exposed by `swarmkit serve`

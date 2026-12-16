@@ -16,12 +16,14 @@ from typing import Any, Literal
 
 from swarmkit_runtime.compression import maybe_compress_tool_result
 from swarmkit_runtime.governance import AuditEvent, GovernanceProvider
+from swarmkit_runtime.mcp._approvals import ApprovalPending, collecting_notes
 from swarmkit_runtime.model_providers import CompletionResponse, ContentBlock, Message
 from swarmkit_runtime.model_providers._registry import ModelProviderProtocol
 from swarmkit_runtime.resolver import ResolvedAgent
 from swarmkit_runtime.telemetry import record_governance_decision
 
 from ._helpers import ToolCallResult, _extract_text, _progress, _truncate_result
+from ._parked import TurnParked
 from ._prompts import _build_completion_request, _find_tasks_json, _looks_incomplete
 from ._sentinels import TaskStatus
 from ._skill_executor import DENIED_MARK, is_refusal
@@ -479,7 +481,8 @@ async def _handle_skill_tool_calls(  # noqa: PLR0912, PLR0915
     results: list[ToolCallResult] = []
     _verbose = os.environ.get("SWARMKIT_VERBOSE", "")
 
-    for block in response.content:
+    blocks = list(response.content)
+    for index, block in enumerate(blocks):
         if len(results) >= _MAX_TOOL_CALLS_PER_TURN:
             if _verbose:
                 print(
@@ -573,22 +576,39 @@ async def _handle_skill_tool_calls(  # noqa: PLR0912, PLR0915
         import time as _time  # noqa: PLC0415
 
         _tc_start = _time.monotonic()
-        raw_result = await execute_skill(
-            skill,
-            input_text=input_text,
-            model_provider=model_provider,
-            model_name=os.environ.get("SWARMKIT_MODEL") or model_name,
-            mcp_manager=mcp_manager,
-            command_packs=command_packs,
-            governance=governance,
-            agent_id=agent.id,
-            requires=agent.requires,
-        )
+        try:
+            with collecting_notes() as approver_notes:
+                raw_result = await execute_skill(
+                    skill,
+                    input_text=input_text,
+                    model_provider=model_provider,
+                    model_name=os.environ.get("SWARMKIT_MODEL") or model_name,
+                    mcp_manager=mcp_manager,
+                    command_packs=command_packs,
+                    governance=governance,
+                    agent_id=agent.id,
+                    requires=agent.requires,
+                )
+        except ApprovalPending as pending:
+            # Nobody answered inline and the run can park: hand the turn's place up to the loop,
+            # which adds its messages, and to the node, which saves it and parks the run
+            # (resumable-approvals.md §2). The calls before this one ran; the rest haven't.
+            _progress(f"  [{agent.id}] {block.tool_name} awaits approval ({pending.review_id})")
+            raise TurnParked(
+                review_id=pending.review_id,
+                done=results,
+                parked=block,
+                rest=[b for b in blocks[index + 1 :] if b.type == "tool_use"],
+            ) from None
         _tc_dur = int((_time.monotonic() - _tc_start) * 1000)
         if isinstance(raw_result, tuple):
             text_result, images = raw_result
         else:
             text_result, images = raw_result, []
+        # What the person who approved this call said goes with its result, in the runtime's own
+        # words, so the agent acts on it (resumable-approvals.md §3).
+        for note in approver_notes:
+            text_result = f"{text_result or ''}\n\n[{note}]".lstrip()
         # Read-side context compression (opt-in, off by default). Per-surface policy keyed
         # by tool name and (for MCP tools) server id. Applied here so the agent's context
         # holds the compact form. Never on the audit log (recorded separately) or the
@@ -760,15 +780,18 @@ async def _run_tool_loop(  # noqa: PLR0912, PLR0915
         if state_change is not None:
             return state_change
 
-        next_results = await _handle_skill_tool_calls(
-            current_response,
-            agent,
-            _loop_provider,
-            _loop_model,
-            mcp_manager,
-            command_packs,
-            governance,
-        )
+        try:
+            next_results = await _handle_skill_tool_calls(
+                current_response,
+                agent,
+                _loop_provider,
+                _loop_model,
+                mcp_manager,
+                command_packs,
+                governance,
+            )
+        except TurnParked as parked:
+            raise parked.at(loop_messages, current_response) from None
 
         if next_results is not None:
             next_results, _hit_limit = _apply_tool_guards(
@@ -826,15 +849,18 @@ async def _run_tool_loop(  # noqa: PLR0912, PLR0915
                 state_change = _check_for_state_change(current_response, agent, agent.id, None)
                 if state_change is not None:
                     return state_change
-                next_results = await _handle_skill_tool_calls(
-                    current_response,
-                    agent,
-                    model_provider,
-                    model_name,
-                    mcp_manager=mcp_manager,
-                    command_packs=command_packs,
-                    governance=governance,
-                )
+                try:
+                    next_results = await _handle_skill_tool_calls(
+                        current_response,
+                        agent,
+                        model_provider,
+                        model_name,
+                        mcp_manager=mcp_manager,
+                        command_packs=command_packs,
+                        governance=governance,
+                    )
+                except TurnParked as parked:
+                    raise parked.at(loop_messages, current_response) from None
                 if next_results is None:
                     break
                 current_results = next_results

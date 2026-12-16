@@ -342,6 +342,33 @@ async def _resume_parked_job(resume: Any, run_id: str) -> None:
         logger.warning("gate for run %r resolved but the run did not resume", run_id, exc_info=True)
 
 
+_TOOL_PROVIDERS = frozenset({"mcp", "command", "agent"})
+
+
+async def _resume_after_tool_answer(request: Request, item: ReviewItem) -> None:
+    """A run parked on this tool call continues now that a person answered
+    (design/details/resumable-approvals.md §2).
+
+    Only a run that is actually ``deferred``: an answer given during the inline wait is picked up by
+    the waiting call itself, and resuming that run as well would run the agent twice.
+    """
+    if item.output.get("provider") not in _TOOL_PROVIDERS:
+        return
+    run_id = str(item.output.get("run_id") or "")
+    store = getattr(request.app.state, "job_store", None)
+    if not run_id or store is None:
+        return
+    job = await store.get(run_id)
+    status = getattr(job, "status", None)
+    if status is None:
+        durable = getattr(request.app.state, "store", None)
+        row = durable.get_job(run_id) if durable is not None else None
+        status = getattr(row, "status", None)
+    if status != "deferred":
+        return
+    await _resume_parked_job(_resume_from_state(request), run_id)
+
+
 def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa: PLR0915
     """GET /review[/all], GET /review/{id}, POST /review/{id}/(approve|reject|answer)."""
 
@@ -434,21 +461,49 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         return _item_to_dict(_find(_queue(), item_id))
 
     @app.post("/review/{item_id}/approve")
-    async def approve(item_id: str, body: CommentRequest | None = None) -> dict[str, Any]:
+    async def approve(
+        item_id: str, request: Request, body: CommentRequest | None = None
+    ) -> dict[str, Any]:
         """Approve a pending review item as the authenticated caller."""
         queue = _queue()
         item = _find(queue, item_id)
         _not_a_role_task(item, "approve")
         queue.resolve(item.id, "approved", (body.comment if body else ""))
+        await _resume_after_tool_answer(request, item)
         return _item_to_dict(_find(queue, item.id))
 
     @app.post("/review/{item_id}/reject")
-    async def reject(item_id: str, body: CommentRequest | None = None) -> dict[str, Any]:
+    async def reject(
+        item_id: str, request: Request, body: CommentRequest | None = None
+    ) -> dict[str, Any]:
         """Reject a pending review item as the authenticated caller."""
         queue = _queue()
         item = _find(queue, item_id)
         _not_a_role_task(item, "reject")
         queue.resolve(item.id, "rejected", (body.comment if body else ""))
+        await _resume_after_tool_answer(request, item)
+        return _item_to_dict(_find(queue, item.id))
+
+    @app.post("/review/{item_id}/request-changes")
+    async def request_changes(
+        item_id: str, request: Request, body: CommentRequest
+    ) -> dict[str, Any]:
+        """Ask for a change to a pending tool call: not this, but something like it.
+
+        The call doesn't run; the agent is told what to change, and its next call is reviewed again
+        (resumable-approvals.md §3). The comment is required.
+        """
+        if not body.comment.strip():
+            raise HTTPException(
+                status_code=422, detail="a change request needs a comment saying what to change"
+            )
+        queue = _queue()
+        item = _find(queue, item_id)
+        _not_a_role_task(item, "request changes on")
+        if item.status != "pending":
+            raise HTTPException(status_code=409, detail=f"review item {item.id} is {item.status}")
+        queue.request_changes(item.id, body.comment)
+        await _resume_after_tool_answer(request, item)
         return _item_to_dict(_find(queue, item.id))
 
     @app.post("/review/{item_id}/answer")

@@ -428,6 +428,41 @@ def review_reject(
     raise typer.Exit(1)
 
 
+@review_app.command("request-changes")
+def review_request_changes(
+    item_id: str,
+    workspace_path: Annotated[
+        Path, typer.Argument(help="Workspace root.", show_default=False)
+    ] = Path("."),
+    comment: Annotated[
+        str,
+        typer.Option(
+            "--comment",
+            "-m",
+            help="What to change. Required: the agent reads it and tries again with that change.",
+        ),
+    ] = "",
+) -> None:
+    """Ask for a change to a pending tool call: not this, but something like it.
+
+    The call doesn't run; the agent is told what to change, and its next call is reviewed again.
+    """
+    if not comment.strip():
+        _stderr("A change request needs --comment saying what to change.")
+        raise typer.Exit(2)
+    queue = FileReviewQueue(workspace_path.resolve())
+    for item in queue.list_all():
+        if item.id.startswith(item_id):
+            if item.status != "pending":
+                _stderr(f"Review item {item.id[:8]} is already {item.status}.")
+                raise typer.Exit(1)
+            queue.request_changes(item.id, comment)
+            typer.echo(f'↺ Changes requested on {item.id[:8]} — "{comment}"')
+            return
+    _stderr(f"Review item '{item_id}' not found.")
+    raise typer.Exit(1)
+
+
 @review_app.command("resolve")
 def review_resolve(
     item_id: str,

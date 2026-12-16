@@ -168,6 +168,27 @@ class Gates(BaseModel):
     )
 
 
+class Approvals(BaseModel):
+    """
+    What a `strict` call does while it waits for a person. See design/details/resumable-approvals.md.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    inline_wait_seconds: float | None = Field(
+        60,
+        description="How long the call waits in place for an answer before the run parks (or, where it can't park, is denied). 60 suits someone watching the run; 0 parks at once, which suits unattended runs.",
+        ge=0.0,
+        le=3600.0,
+    )
+    park: bool | None = Field(
+        True,
+        description="Park the run when nobody answers inline, and resume it at the same call once the review item is resolved. Off: an unanswered call is denied after the inline wait, as before 1.276.",
+    )
+
+
 class Metadata(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1850,6 +1871,10 @@ class SwarmKitWorkspace(BaseModel):
     gates: Gates | None = Field(
         None,
         description="How the runtime behaves when a gate is satisfied. See design/details/extracting-the-channels.md.",
+    )
+    approvals: Approvals | None = Field(
+        None,
+        description="What a `strict` call does while it waits for a person. See design/details/resumable-approvals.md.",
     )
     storage: Storage | None = None
     context_compression: ContextCompression | None = None

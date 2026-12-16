@@ -1,0 +1,8 @@
+# A negative inline wait means nothing.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: approvals-workspace
+  name: Approvals Workspace
+approvals:
+  inline_wait_seconds: -5

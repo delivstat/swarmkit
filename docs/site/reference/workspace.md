@@ -22,10 +22,43 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `context_compression` | Opt-in read-side compression of bulk tool output: `backend` (`off` default / `columnar` / `headtail` / `plugin`, the last with `backend_class`), `min_bytes` (below which nothing is compressed), and `overrides[]` per surface — each with `match` (tool name glob) or `match_server` (glob on the backing MCP server id, e.g. `logs-*`) and its own `backend` / `min_bytes`. |
 | `planning` / `synthesis` | Workspace-default planning and synthesis config, overridable per topology. |
 | `events` | Where the runtime pushes what happened: `[{ sink: webhook \| stdout, url, credentials_ref, types }]`. Best-effort; `GET /events?after=<cursor>` is the durable log — see [Events](events.md). |
+| `approvals` | What a `strict` call does while it waits for a person: `inline_wait_seconds` (default 60, `0` parks at once) and `park` (default `true`). See [Approvals that wait](#approvals-that-wait). |
 | `gates` | `auto_resume` (default `true`): a run continues as soon as its gate is resolved, so an application does not have to call `POST /jobs/{id}/resume` — turn it off to batch or delay. |
 | `desktops` | Disposable desktops agents create, operate and destroy through `swarmkit desktop-server`: `max_concurrent`, and `profiles[]` with `id`, `description`, `image` (`base`, apt `packages`), `start` (argv list), `screen`, `limits` (`cpus`, `memory_mb`, `ttl_seconds`), `network` (`deny` \| `allowlist` + `allow`) and `files` (copied in from the workspace). See [Disposable desktops](../guides/disposable-desktops.md). |
 | `command_packs` | Local binaries exposed as `command` skills — the sibling of `mcp_servers` for capabilities that already exist as executables (`design/details/command-packs.md`). |
 | `server` | `swarmkit serve` config: `jobs` (`max_concurrent`, `timeout_seconds`), `mcp.enabled`, `a2a` (`enabled`, `identity`), `canary` routes, and `auth`. |
+
+### Approvals that wait
+
+A call to a `strict` MCP server, command pack or agent skill goes to the review inbox and waits for
+a person (design: `design/details/resumable-approvals.md`).
+
+```yaml
+approvals:
+  inline_wait_seconds: 60   # wait in place this long; 0 parks at once (unattended runs)
+  park: true                # then park the run; false denies instead, as before 1.276.0
+```
+
+- **Answered within the inline wait:** the call runs, or doesn't, and the run carries on.
+- **Not answered:** the run **parks**. The job shows `deferred`, and the CLI prints the review id
+  and the commands to answer it. Nothing is lost: the agent's turn is saved under
+  `.swarmkit/parked/<run>/<agent>.json`, next to the inbox.
+- **Answered later:** under `swarmkit serve` the run resumes by itself (unless
+  `gates.auto_resume: false`). From the CLI, answer, then `swarmkit run <ws> <topology> --resume`.
+  The resume starts at that call: the model isn't asked again for the turn that parked, and calls
+  in that turn that already ran don't run twice. Policy is checked again; the person isn't.
+
+What the agent is told, in the runtime's own words:
+
+| Answer | The call | The agent sees |
+|---|---|---|
+| `swarmkit review approve <id> [-m …]` | runs | the result, plus the reviewer's comment if there is one, to follow |
+| `swarmkit review reject <id> -m …` | doesn't run | the reason, and not to repeat the call as it was |
+| `swarmkit review request-changes <id> -m …` | doesn't run | what to change; a new call is reviewed again. The comment is required |
+| nobody, or the item is gone | doesn't run | that the request expired |
+
+A run that can't park (no checkpointer, or a call from an MCP front door or the harness gateway,
+where there's no agent turn to save) waits inline and is then denied.
 
 ### Serve authentication (`server.auth`)
 
