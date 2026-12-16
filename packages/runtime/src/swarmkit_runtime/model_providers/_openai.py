@@ -219,10 +219,14 @@ def _build_openai_messages(request: CompletionRequest) -> list[dict[str, Any]]: 
                 if parts:
                     assistant_msg["content"] = parts
                 messages.append(assistant_msg)
-            elif parts:
-                messages.append({"role": msg.role, "content": parts})
-            for tr in tool_results:
-                messages.append(tr)
+                messages.extend(tool_results)
+            else:
+                # The tool replies first: Chat Completions wants the `tool` messages answering an
+                # assistant's tool_calls straight after it. A tool's images can't ride in a `tool`
+                # message, so they (and any text) follow as a user message (#1146).
+                messages.extend(tool_results)
+                if parts:
+                    messages.append({"role": msg.role, "content": parts})
     return messages
 
 
