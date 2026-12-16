@@ -28,9 +28,15 @@ await page.screenshot({ path: `${out}/gates-tool-calls.png` });
 // 2. Request changes needs a comment: disabled until one is typed.
 const refund = card("Refund order 88");
 const requestChanges = refund.getByRole("button", { name: "Request changes" });
-console.log("request changes enabled before a comment:", await requestChanges.isEnabled());
+console.log(
+	"request changes enabled before a comment:",
+	await requestChanges.isEnabled(),
+);
 await refund.getByPlaceholder(/Comment/).fill("refund half, not all");
-console.log("request changes enabled after a comment:", await requestChanges.isEnabled());
+console.log(
+	"request changes enabled after a comment:",
+	await requestChanges.isEnabled(),
+);
 await page.screenshot({ path: `${out}/gates-tool-call-comment.png` });
 await requestChanges.click();
 await page.waitForTimeout(1500);
