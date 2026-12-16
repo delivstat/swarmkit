@@ -1,11 +1,19 @@
-"""A person's approval for one MCP call: what the ``strict`` tier means.
+"""A person's approval for one call: what the ``strict`` tier means.
 
-Design: ``design/details/strict-tier-approval.md``. ``check_mcp_permission`` asks a
-:class:`ToolApprovals` once policy has allowed a ``strict`` call. The workspace runtime gives the
-MCP manager :class:`InboxToolApprovals`, which puts the call in the workspace's review inbox (where
-``swarmkit review`` and the portal resolve it) and waits a bounded time. A timeout is a denial, so
-a run never hangs on an absent operator. The mechanism is the harness relay's
-(``langgraph_compiler/_relay.py``) without its trust accrual: each call is approved on its own.
+Design: ``design/details/strict-tier-approval.md`` (the approval) and
+``design/details/resumable-approvals.md`` (parking, resuming, and what each answer does).
+
+``check_mcp_permission``, ``check_command_permission`` and ``check_agent_permission`` call
+:func:`ask_a_person` once policy has allowed a ``strict`` call. :class:`InboxToolApprovals` puts the
+call in the workspace's review inbox (where ``swarmkit review`` and the portal resolve it) and waits
+inline for a short time. If nobody answers:
+
+- a run that can park (:func:`parking_enabled` is on) raises :class:`ApprovalPending`; the agent
+  node saves its place and the run parks, to resume at the same call once the item is resolved;
+- anything else gets a denial, so nothing hangs on an absent operator.
+
+Every answer becomes fixed text the runtime writes (:func:`answer_text`), so a model can't mistake
+an approval for something it invented.
 """
 
 from __future__ import annotations
@@ -14,7 +22,9 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -28,9 +38,12 @@ if TYPE_CHECKING:
     from swarmkit_runtime.governance import GovernanceProvider
     from swarmkit_runtime.review import ReviewQueue
 
-DEFAULT_MAX_WAIT_SECONDS = 300.0
+DEFAULT_INLINE_WAIT_SECONDS = 60.0
 #: How much of the arguments the inbox shows. A long text is cut, never dropped silently.
 _MAX_ARGUMENT_CHARS = 2000
+#: Starts the reason of an approved call, so an executor can tell a reviewer's note (which the agent
+#: must see) from a policy's reason (which it needn't).
+APPROVAL_MARK = "[approval] "
 
 
 @dataclass(frozen=True)
@@ -54,9 +67,18 @@ class ToolCallRequest:
 @dataclass(frozen=True)
 class ApprovalOutcome:
     granted: bool
-    #: "operator" or "timeout".
+    #: "operator", "timeout", or "resumed" (an answer given while the run was parked).
     responder: str
     reason: str = ""
+
+
+class ApprovalPending(Exception):
+    """No answer inline, and the run can park: the agent node saves its place and parks."""
+
+    def __init__(self, review_id: str, call: ToolCallRequest) -> None:
+        self.review_id = review_id
+        self.call = call
+        super().__init__(f"{call.server_id}/{call.tool_name} awaits approval ({review_id})")
 
 
 class ToolApprovals(Protocol):
@@ -64,6 +86,143 @@ class ToolApprovals(Protocol):
         self, call: ToolCallRequest, governance: GovernanceProvider | None
     ) -> ApprovalOutcome: ...
 
+
+# ---- parking and resuming ----
+
+#: On only inside an agent node that can save its place and park (a run with an id, a workspace
+#: and a checkpointer). Everywhere else (the MCP front doors, the harness gateway, a bare call) a
+#: call that nobody answers inline is denied, as before.
+_parking: ContextVar[bool] = ContextVar("swarmkit_approval_parking", default=False)
+#: The answer to carry into the parked call when a run resumes, consumed by that one call.
+_resumed_answer: ContextVar[ReviewItem | None] = ContextVar(
+    "swarmkit_approval_resumed", default=None
+)
+
+
+@dataclass(frozen=True)
+class RunApprovals:
+    """What the workspace runtime installs for a run: who asks, and the `approvals:` block."""
+
+    approver: ToolApprovals | None = None
+    inline_wait_seconds: float = DEFAULT_INLINE_WAIT_SECONDS
+    park: bool = True
+
+
+_run_approvals: ContextVar[RunApprovals | None] = ContextVar("swarmkit_run_approvals", default=None)
+
+
+def set_run_approvals(run: RunApprovals | None) -> Token[RunApprovals | None]:
+    """Enter a run's approval scope. Pass the token to :func:`reset_run_approvals`."""
+    return _run_approvals.set(run)
+
+
+def reset_run_approvals(token: Token[RunApprovals | None]) -> None:
+    _run_approvals.reset(token)
+
+
+def current_approvals() -> ToolApprovals | None:
+    """The run's approver. Paths that weren't handed one (a command skill called without a
+    workspace root, an agent skill without a review queue) ask through it."""
+    run = _run_approvals.get()
+    return run.approver if run is not None else None
+
+
+@contextmanager
+def parking_enabled(enabled: bool = True) -> Iterator[None]:
+    token = _parking.set(enabled)
+    try:
+        yield
+    finally:
+        _parking.reset(token)
+
+
+@contextmanager
+def resumed_answer(item: ReviewItem) -> Iterator[None]:
+    """Run the parked call with the answer the person gave while the run was parked."""
+    token = _resumed_answer.set(item)
+    try:
+        yield
+    finally:
+        _resumed_answer.reset(token)
+
+
+@contextmanager
+def approval_settings(inline_wait_seconds: float | None, park: bool | None) -> Iterator[None]:
+    """The workspace's `approvals:` block alone, for code that runs without a runtime."""
+    token = _run_approvals.set(
+        RunApprovals(
+            inline_wait_seconds=(
+                DEFAULT_INLINE_WAIT_SECONDS if inline_wait_seconds is None else inline_wait_seconds
+            ),
+            park=True if park is None else park,
+        )
+    )
+    try:
+        yield
+    finally:
+        _run_approvals.reset(token)
+
+
+# ---- what each answer says ----
+
+
+def answer_text(
+    item: ReviewItem | None, *, waited_seconds: float | None = None
+) -> tuple[bool, str]:
+    """``(granted, reason)`` for a resolved item, in the fixed words of resumable-approvals.md §3.
+
+    ``item`` None, or still pending, means nobody answered in time.
+    """
+    if item is None or item.status == "pending":
+        within = f" within {int(waited_seconds)} s" if waited_seconds is not None else " in time"
+        return False, f"Not run. No one answered{within}; the request expired."
+    who = item.resolved_by or "an operator"
+    comment = item.comment.strip()
+    if item.status == "approved":
+        if comment:
+            return True, (
+                f'{APPROVAL_MARK}Reviewer {who} approved this call and added: "{comment}". '
+                "Follow it in what you do next."
+            )
+        return True, f"{APPROVAL_MARK}approved by {who}"
+    if item.status == "changes-requested":
+        return False, (
+            f'Not run. {who} asked for changes: "{comment}". Change the call as asked and try '
+            "again; a new call is reviewed again."
+        )
+    said = f'"{comment}"' if comment else "(no reason given)"
+    return False, f"Not run. {who} rejected this call: {said}. Don't repeat it as it was."
+
+
+def approval_note(reason: str) -> str:
+    """The note an approved call's result must carry to the agent, or "" for a policy reason."""
+    return reason[len(APPROVAL_MARK) :] if reason.startswith(APPROVAL_MARK) else ""
+
+
+#: Notes from people who approved the call being run, collected for the tool loop to append to its
+#: result. A list in the context rather than a value, so a callee in another task still adds to it.
+_notes: ContextVar[list[str] | None] = ContextVar("swarmkit_approval_notes", default=None)
+
+
+@contextmanager
+def collecting_notes() -> Iterator[list[str]]:
+    """Collect what approvers said about the call(s) run inside this block."""
+    notes: list[str] = []
+    token = _notes.set(notes)
+    try:
+        yield notes
+    finally:
+        _notes.reset(token)
+
+
+def _keep_note(granted: bool, reason: str) -> None:
+    sink = _notes.get()
+    note = approval_note(reason) if granted else ""
+    if sink is not None and note:
+        sink.append(note)
+
+
+# ---- asking ----
 
 _WHAT = {"mcp": "server", "command": "command pack", "agent": "agent skill target"}
 
@@ -77,8 +236,30 @@ async def ask_a_person(
 ) -> tuple[bool, str]:
     """`strict`: a person approves this one call, or it doesn't run. No approver is a denial.
 
-    Shared by the MCP, command and agent paths, each after its own policy check allowed the call.
+    Shared by the MCP, command and agent paths, each after its own policy check allowed the call
+    (so a resumed call is policy-checked again before its stored answer is used).
     """
+    resumed = _resumed_answer.get()
+    # Only the call the person answered may use the answer; anything else asks as usual.
+    if resumed is not None and resumed.output.get("tool") == call.tool_name:
+        _resumed_answer.set(None)  # one call, once
+        granted, reason = answer_text(resumed)
+        await _audit(
+            governance,
+            f"{call.provider}.approval_resumed",
+            call.agent_id,
+            {
+                "server": call.server_id,
+                "tool": call.tool_name,
+                "review_id": resumed.id,
+                "granted": granted,
+                "status": resumed.status,
+            },
+        )
+        record_governance_decision(decision="allow" if granted else "deny", scope=scope)
+        _keep_note(granted, reason)
+        return granted, reason
+    approvals = approvals or current_approvals()
     if approvals is None:
         record_governance_decision(decision="deny", scope=scope)
         what = _WHAT.get(call.provider, call.provider)
@@ -88,6 +269,7 @@ async def ask_a_person(
         )
     outcome = await approvals.request(call, governance)
     record_governance_decision(decision="allow" if outcome.granted else "deny", scope=scope)
+    _keep_note(outcome.granted, outcome.reason)
     return outcome.granted, outcome.reason
 
 
@@ -101,29 +283,38 @@ def _shown(arguments: Mapping[str, Any] | None) -> str:
 
 
 class InboxToolApprovals:
-    """Ask through the workspace's review inbox and wait, bounded."""
+    """Ask through the workspace's review inbox: wait inline, then park or deny."""
 
     def __init__(
         self,
         queue: ReviewQueue,
         *,
-        max_wait_seconds: float = DEFAULT_MAX_WAIT_SECONDS,
+        inline_wait_seconds: float | None = None,
+        park: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
         poll_interval: float = 0.5,
     ) -> None:
         self._queue = queue
-        self._max_wait = max_wait_seconds
+        self._inline_wait = inline_wait_seconds
+        self._park = park
         self._clock = clock
         self._sleep = sleep
         self._poll = poll_interval
+
+    def _wait_and_park(self) -> tuple[float, bool]:
+        """Explicit settings win; else the run's `approvals:` block; else the defaults."""
+        run = _run_approvals.get() or RunApprovals()
+        run_wait, run_park = run.inline_wait_seconds, run.park
+        wait = run_wait if self._inline_wait is None else self._inline_wait
+        park = run_park if self._park is None else self._park
+        return wait, park
 
     async def request(
         self, call: ToolCallRequest, governance: GovernanceProvider | None
     ) -> ApprovalOutcome:
         run_id = call.run_id or current_run_id() or ""
         target = f"{call.server_id}/{call.tool_name}"
-        shown = _shown(call.arguments)
         item = ReviewItem(
             id=f"{call.provider}-{uuid.uuid4().hex[:12]}",
             topology_id=current_topology() or "",
@@ -133,44 +324,36 @@ class InboxToolApprovals:
                 "provider": call.provider,
                 "server": call.server_id,
                 "tool": call.tool_name,
-                "arguments": shown,
+                "arguments": _shown(call.arguments),
                 "run_id": run_id,
             },
             verdict={},
             reason=f"agent '{call.agent_id}' wants to call {target} (permission: strict)",
             timestamp=datetime.now(tz=UTC),
         )
-        await _audit(
-            governance,
-            f"{call.provider}.approval_requested",
-            call.agent_id,
-            {
-                "server": call.server_id,
-                "tool": call.tool_name,
-                "review_id": item.id,
-                "run_id": run_id,
-            },
-        )
+        payload: dict[str, object] = {
+            "server": call.server_id,
+            "tool": call.tool_name,
+            "review_id": item.id,
+            "run_id": run_id,
+        }
+        await _audit(governance, f"{call.provider}.approval_requested", call.agent_id, payload)
         self._queue.submit(item)
 
+        wait, park = self._wait_and_park()
         start = self._clock()
-        while self._clock() - start < self._max_wait:
+        while True:
             current = self._queue.get(item.id)
-            if current is not None and current.status in ("approved", "rejected"):
-                granted = current.status == "approved"
-                who = current.resolved_by or "an operator"
-                said = f": {current.comment}" if current.comment else ""
-                reason = (
-                    f"approved by {who}{said}"
-                    if granted
-                    else f"rejected by {who}{said or ' (no reason given)'}"
-                )
+            if current is not None and current.status != "pending":
+                granted, reason = answer_text(current)
                 return await self._finish(governance, call, item.id, granted, "operator", reason)
+            if self._clock() - start >= wait:
+                break
             await self._sleep(self._poll)
-        reason = (
-            f"no one approved the call to {target} within {int(self._max_wait)} s "
-            f"(review item {item.id}); it was not run"
-        )
+        if park and _parking.get():
+            await _audit(governance, f"{call.provider}.approval_parked", call.agent_id, payload)
+            raise ApprovalPending(item.id, call)
+        _granted, reason = answer_text(None, waited_seconds=wait)
         return await self._finish(governance, call, item.id, False, "timeout", reason)
 
     async def _finish(

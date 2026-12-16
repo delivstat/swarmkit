@@ -445,7 +445,15 @@ def _execute_run(  # noqa: PLR0915
         if isinstance(exc, HITLDeferredError):
             _finish_job(store, thread_id, "deferred", error=f"awaiting review: {exc.reason}")
             _stderr(f"\n⏸ Review deferred: {exc.reason}")
-            _stderr(f"  1. Approve: swarmkit review approve <id> {workspace_path}")
+            # A parked tool call names its item, so the steps can too (resumable-approvals.md §2).
+            rid = getattr(exc, "review_id", "") or "<id>"
+            _stderr(f"  1. Answer:  swarmkit review approve {rid} {workspace_path}")
+            if rid != "<id>":
+                _stderr(f"         or:  swarmkit review reject {rid} {workspace_path} -m '<why>'")
+                _stderr(
+                    f"         or:  swarmkit review request-changes {rid} {workspace_path} "
+                    "-m '<what to change>'"
+                )
             _stderr(f"  2. Resume:  swarmkit run {workspace_path} {topology_name} --resume")
             raise typer.Exit(0) from None
         _finish_job(store, thread_id, "failed", error=f"{type(exc).__name__}: {exc}")

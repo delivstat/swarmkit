@@ -110,6 +110,13 @@ class FileReviewQueue:
         """Resolve a §6.3 input request with the operator's textual answer (approves + records)."""
         return self._write(item_id, {"status": "approved", "answer": answer, "comment": comment})
 
+    def request_changes(self, item_id: str, comment: str) -> bool:
+        """Not this, but something like it: the agent is told to change the call and try again
+        (resumable-approvals.md §3). A change request names the change, so a comment is required."""
+        if not comment.strip():
+            raise ValueError("a change request needs a comment saying what to change")
+        return self._write(item_id, {"status": "changes-requested", "comment": comment})
+
     def record_resolution(
         self,
         item_id: str,

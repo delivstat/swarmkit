@@ -91,3 +91,18 @@ def test_answer_input_gate_free_text(client: TestClient) -> None:
 
 def test_unknown_item_404(client: TestClient) -> None:
     assert client.get("/review/nope").status_code == 404
+
+
+def test_request_changes_needs_a_comment_and_records_it(client: TestClient) -> None:
+    """Not this, but something like it (resumable-approvals.md §3): a change request names the
+    change, so an empty one is refused, and a real one leaves the item `changes-requested`."""
+    assert (
+        client.post("/review/approval-1/request-changes", json={"comment": " "}).status_code == 422
+    )
+    resp = client.post(
+        "/review/approval-1/request-changes", json={"comment": "run only unit tests"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "changes-requested"
+    again = client.post("/review/approval-1/request-changes", json={"comment": "x"})
+    assert again.status_code == 409

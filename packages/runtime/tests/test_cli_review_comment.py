@@ -42,3 +42,23 @@ def test_the_comment_is_stored_with_the_decision(tmp_path: Path, verb: str, stat
     item = queue.get("item-1")
     assert item is not None
     assert (item.status, item.comment) == (status, "not without a ticket")
+
+
+def test_request_changes_stores_what_to_change(tmp_path: Path) -> None:
+    """resumable-approvals.md §3: the agent is told what to change and its next call is reviewed."""
+    queue = _pending(tmp_path, "item-2")
+    result = CliRunner().invoke(
+        app, ["review", "request-changes", "item-2", str(tmp_path), "-m", "write to drafts/"]
+    )
+    assert result.exit_code == 0, result.output
+    item = queue.get("item-2")
+    assert item is not None
+    assert (item.status, item.comment) == ("changes-requested", "write to drafts/")
+
+
+def test_request_changes_without_a_comment_is_refused(tmp_path: Path) -> None:
+    queue = _pending(tmp_path, "item-3")
+    result = CliRunner().invoke(app, ["review", "request-changes", "item-3", str(tmp_path)])
+    assert result.exit_code == 2
+    item = queue.get("item-3")
+    assert item is not None and item.status == "pending"

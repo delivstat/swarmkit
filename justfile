@@ -111,6 +111,10 @@ demo-providers:
 demo-strict-approval:
     uv run python packages/runtime/demos/strict_tier_approval.py
 
+# A run parks on a person's approval and resumes at the same call (#1165).
+demo-resumable-approvals:
+    uv run python packages/runtime/demos/resumable_approvals.py
+
 # Demo: disposable desktops over MCP: create, click, type, save, screenshot, destroy (needs docker).
 demo-desktop:
     uv run python packages/runtime/demos/desktop_server.py

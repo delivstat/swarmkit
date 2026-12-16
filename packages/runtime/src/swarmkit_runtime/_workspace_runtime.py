@@ -76,7 +76,12 @@ from swarmkit_runtime.mcp import (
     collect_required_servers,
     parse_mcp_servers,
 )
-from swarmkit_runtime.mcp._approvals import InboxToolApprovals
+from swarmkit_runtime.mcp._approvals import (
+    InboxToolApprovals,
+    RunApprovals,
+    reset_run_approvals,
+    set_run_approvals,
+)
 from swarmkit_runtime.model_providers import (
     MockModelProvider,
     ProviderRegistry,
@@ -1229,6 +1234,7 @@ class WorkspaceRuntime:
             set_run_governed_memory(self._governed_memory_store),
             set_run_gap_log(self._gap_log),
             set_current_topology(topology_name),
+            set_run_approvals(self._run_approvals()),
         )
 
         effective_limit = max(max_steps, _compute_recursion_limit(topology))
@@ -1415,6 +1421,20 @@ class WorkspaceRuntime:
             set_run_governed_memory(self._governed_memory_store),
             set_run_gap_log(self._gap_log),
             set_current_topology(topology_name),
+            set_run_approvals(self._run_approvals()),
+        )
+
+    def _run_approvals(self) -> RunApprovals:
+        """Who a run's `strict` calls ask, and the workspace's `approvals:` block
+        (design/details/resumable-approvals.md §1)."""
+        block = getattr(self._workspace.raw, "approvals", None)
+        wait = getattr(block, "inline_wait_seconds", None) if block is not None else None
+        park = getattr(block, "park", None) if block is not None else None
+        return RunApprovals(
+            approver=InboxToolApprovals(FileReviewQueue(self._workspace_root)),
+            inline_wait_seconds=60.0 if wait is None else float(wait),
+            # A run with nothing to resume from can't park: it waits inline, then is denied.
+            park=(True if park is None else bool(park)) and self._get_checkpointer() is not None,
         )
 
     def _agent_context(self, topology_name: str) -> Any:
@@ -1570,6 +1590,7 @@ class WorkspaceRuntime:
             memory_token,
             gap_token,
             topology_token,
+            approvals_token,
         ) = token
         # Captured BEFORE the reset: `_persist_events_to_audit` builds fresh AuditEvents, and once
         # the scope is gone their `labels` default to empty — the run's grouping would reach `jobs`
@@ -1584,6 +1605,7 @@ class WorkspaceRuntime:
         reset_run_gap_log(gap_token)
         reset_agent_context(agent_token)
         reset_current_topology(topology_token)
+        reset_run_approvals(approvals_token)
         reset_current_run_id(run_token)
         reset_current_labels(label_token)
         events = _extract_events(self._governance, run_id=run_id)

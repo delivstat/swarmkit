@@ -113,3 +113,64 @@ async def test_the_run_is_resumed_by_id(monkeypatch: pytest.MonkeyPatch) -> None
 
     await rr._resume_parked_job(_resume, "3c4441c0037c")
     assert seen["run_id"] == "3c4441c0037c"
+
+
+# ---- a tool call's answer (resumable-approvals.md §2) ----
+
+
+def _tool_item(provider: str = "mcp", run_id: str = "run-1") -> Any:
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from swarmkit_runtime.review import ReviewItem  # noqa: PLC0415
+
+    return ReviewItem(
+        id="mcp-1",
+        topology_id="t",
+        agent_id="a",
+        skill_id="s",
+        output={"provider": provider, "run_id": run_id},
+        verdict={},
+        reason="",
+        timestamp=datetime.now(tz=UTC),
+    )
+
+
+def _request_with_job(status: str | None) -> Any:
+    class _Jobs:
+        async def get(self, job_id: str) -> Any:
+            return None if status is None else type("J", (), {"status": status})()
+
+    class _State:
+        job_store = _Jobs()
+        runtime = type("R", (), {"workspace": type("W", (), {"raw": object()})()})()
+
+    return type("Q", (), {"app": type("A", (), {"state": _State()})()})()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "provider", "resumed"),
+    [
+        ("deferred", "mcp", True),
+        ("deferred", "command", True),
+        ("deferred", "agent", True),
+        # Still in its inline wait: the waiting call picks the answer up itself. Resuming as well
+        # would run the agent twice.
+        ("running", "mcp", False),
+        ("completed", "mcp", False),
+        (None, "mcp", False),
+        # A harness gate or input request isn't a parked tool call.
+        ("deferred", "", False),
+    ],
+)
+async def test_a_tool_answer_resumes_only_a_deferred_run(
+    monkeypatch: pytest.MonkeyPatch, status: str | None, provider: str, resumed: bool
+) -> None:
+    seen: list[str] = []
+
+    async def _fake(resume: Any, run_id: str) -> None:
+        seen.append(run_id)
+
+    monkeypatch.setattr(rr, "_resume_parked_job", _fake)
+    await rr._resume_after_tool_answer(_request_with_job(status), _tool_item(provider))
+    assert seen == (["run-1"] if resumed else [])

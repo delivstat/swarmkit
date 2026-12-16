@@ -200,7 +200,7 @@ succeeds — `read_file` is declared `read`.
 |------|----------|
 | `open` | No governance call — for local, harmless tools |
 | `cautious` (default) | Every call is evaluated by the governance provider with the tool's declared effect |
-| `strict` | Every call waits for a person. Once policy allows it, the call goes to the workspace's review inbox with its arguments, and runs only when someone approves it (`swarmkit review approve <id>`, or the portal). A rejection reaches the agent with the reviewer's comment; no answer within 300 s is a denial, so a run never hangs |
+| `strict` | Every call waits for a person. Once policy allows it, the call goes to the workspace's review inbox with its arguments, and runs only when someone approves it (`swarmkit review approve <id>`, or the portal). A rejection reaches the agent with the reviewer's comment. If nobody answers within `approvals.inline_wait_seconds` (60 by default), the run **parks** and resumes at that same call once someone answers; see [Approvals that wait](../reference/workspace.md#approvals-that-wait) |
 | `readonly` | Only tools declared `read` (in `effects`, or by the server's own `readOnlyHint`) are allowed; `write` and *unknown* are denied |
 
 The `readonly` and `strict` rules are enforced by the runtime itself, so they hold under every

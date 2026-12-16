@@ -104,6 +104,7 @@ async def _dispatch_response(  # noqa: PLR0911, PLR0912, PLR0915
     ``(response, messages)`` tuple when the model produced text only.
     """
     from ._dag import _has_dag_deps, _run_dag  # noqa: PLC0415
+    from ._parked import TurnParked  # noqa: PLC0415
     from ._tool_loop import _handle_skill_tool_calls, _run_tool_loop  # noqa: PLC0415
 
     _max_retries = int(os.environ.get("SWARMKIT_AGENT_RETRIES", "2"))
@@ -284,15 +285,18 @@ async def _dispatch_response(  # noqa: PLR0911, PLR0912, PLR0915
         # strict and `requires:` all skipped once per turn), while retries were governed. A
         # tutorial run under `permission: readonly` wrote a file. Tested by
         # `test_first_tool_call_is_governed`.
-        tool_results = await _handle_skill_tool_calls(
-            response,
-            agent,
-            model_provider,
-            model_name,
-            mcp_manager=mcp_manager,
-            command_packs=command_packs,
-            governance=governance,
-        )
+        try:
+            tool_results = await _handle_skill_tool_calls(
+                response,
+                agent,
+                model_provider,
+                model_name,
+                mcp_manager=mcp_manager,
+                command_packs=command_packs,
+                governance=governance,
+            )
+        except TurnParked as parked:
+            raise parked.at(messages, response) from None
         if tool_results is not None:
             # Not recorded again here: `_handle_skill_tool_calls` audits every call it executes,
             # with the policy decision. A second `skill.executed` from this site — without the

@@ -3,7 +3,7 @@
 ## Every command
 
 <!-- BEGIN GENERATED: commands -->
-78 commands, from the CLI itself (`swarmkit <command> --help` for the options).
+79 commands, from the CLI itself (`swarmkit <command> --help` for the options).
 
 | Command | What it does |
 |---|---|
@@ -60,6 +60,7 @@
 | `swarmkit review gate` | Whether a gate is resolved, with its approval policy applied. |
 | `swarmkit review list` | List pending review items. |
 | `swarmkit review reject` | Reject a pending review item. |
+| `swarmkit review request-changes` | Ask for a change to a pending tool call: not this, but something like it. |
 | `swarmkit review resolve` | Resolve a multi-party approval role-task as *identity*. |
 | `swarmkit review show` | Show full details of a review item. |
 | `swarmkit run` | One-shot execution of a topology (design §14.1). |
@@ -185,6 +186,7 @@ Redacted fields appear as `[REDACTED]` in all outputs. Summary mode truncates lo
 | `swarmkit review show <id> <workspace>` | Show review details |
 | `swarmkit review approve <id> <workspace>` | Approve a review |
 | `swarmkit review reject <id> <workspace>` | Reject a review |
+| `swarmkit review request-changes <id> <workspace> -m <what to change>` | Refuse a tool call and tell the agent what to change; its next call is reviewed again |
 | `swarmkit review resolve <id> --as <identity> [--approve\|--reject] <workspace>` | Resolve a multi-party approval role-task, recording the resolver (checked against the [role registry](role-registry.md)) |
 | `swarmkit gaps <workspace>` | List recorded skill gaps |
 

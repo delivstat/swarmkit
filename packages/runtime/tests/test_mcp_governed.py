@@ -194,7 +194,7 @@ class _Clock:
 
 def _approver(queue: _Queue, clock: _Clock | None = None) -> InboxToolApprovals:
     clock = clock or _Clock()
-    return InboxToolApprovals(queue, max_wait_seconds=10, clock=clock, sleep=clock.sleep)
+    return InboxToolApprovals(queue, inline_wait_seconds=10, clock=clock, sleep=clock.sleep)
 
 
 def _strict(queue: _Queue, clock: _Clock | None = None) -> _Mgr:
@@ -253,7 +253,9 @@ async def test_strict_runs_once_a_person_approves() -> None:
 @pytest.mark.asyncio
 async def test_strict_rejected_is_denied_with_the_reason() -> None:
     mgr = _strict(_Queue("rejected", comment="not that file", by="ops@example.com"))
-    with pytest.raises(MCPCallDenied, match=r"rejected by ops@example\.com: not that file"):
+    with pytest.raises(
+        MCPCallDenied, match=r"ops@example\.com rejected this call: \"not that file\""
+    ):
         await governed_mcp_call(mgr, _AllowAll(), agent_id="a", server_id="fs", tool_name="write")
     assert mgr.calls == []
 
