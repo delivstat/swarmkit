@@ -185,6 +185,33 @@ class TestProfiles:
             )
 
 
+@pytest.mark.asyncio
+class TestSelfEnforcedLimit:
+    async def test_the_container_keeps_its_own_time_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#1159: --rm, and the guest is told its limit, so no SwarmKit process has to be alive."""
+        backend = ContainerBackend("docker")
+        calls: list[tuple[str, ...]] = []
+
+        async def _ok(*args: str, **_kw: Any) -> bytes:
+            calls.append(args)
+            return b"DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/x\n" if "cat" in args else b""
+
+        async def _ready(_name: str) -> None:
+            return None
+
+        monkeypatch.setattr(backend, "_ok", _ok)
+        monkeypatch.setattr(backend, "_wait_ready", _ready)
+        await backend.start(
+            "desk-1", DesktopProfile("d", "x", ttl_seconds=90), "img",
+            labels={}, network_args=("--network", "none"), env={},
+        )  # fmt: skip
+        create = calls[0]
+        assert create[:2] == ("create", "--rm")
+        assert "DESKTOP_TTL_SECONDS=90" in create
+
+
 class TestImage:
     def test_the_image_installs_the_packages_and_runs_as_a_user(self) -> None:
         text = desktop_dockerfile(DesktopProfile("d", "x", packages=("mousepad",)))
@@ -413,6 +440,44 @@ class TestRealDesktop:
         finally:
             await m.destroy(d.id)
         assert not await backend.running({"swarmkit.desktop": d.id})
+
+    async def test_a_desktop_ends_at_its_time_limit_with_no_server_alive(
+        self, tmp_path: Path
+    ) -> None:
+        """#1159: kill the server, run no sweep, and the desktop still goes at its time limit."""
+        _workspace(
+            tmp_path,
+            """
+        desktops:
+          profiles: [{id: d, description: A desk., image: {packages: [mousepad]}}]
+        """,
+        )
+        script = textwrap.dedent(f"""
+            import asyncio, dataclasses, os
+            from swarmkit_runtime.desktops import load_desktops_config
+            from swarmkit_runtime.desktops._backend import ContainerBackend
+            from swarmkit_runtime.desktops._manager import DesktopManager
+            async def main():
+                cfg = load_desktops_config({str(tmp_path)!r})
+                short = dataclasses.replace(cfg.profiles["d"], ttl_seconds=5)
+                cfg = dataclasses.replace(cfg, profiles={{"d": short}})
+                m = DesktopManager(cfg, ContainerBackend("docker"))
+                d = await m.create("d")
+                print(d.id, flush=True)
+                os.kill(os.getpid(), 9)
+            asyncio.run(main())
+        """)
+        out = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+        desk = out.stdout.strip()
+        assert desk.startswith("desk-"), out.stderr
+        backend = ContainerBackend("docker")
+        for _ in range(40):  # 5 s limit, measured from when the session became ready
+            if not await backend.running({"swarmkit.desktop": desk}):
+                break
+            await asyncio.sleep(0.5)
+        assert not await backend.running({"swarmkit.desktop": desk})  # stopped and removed
 
     async def test_a_killed_servers_desktop_is_swept_by_the_next(self, tmp_path: Path) -> None:
         _workspace(

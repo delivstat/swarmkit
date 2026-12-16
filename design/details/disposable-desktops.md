@@ -155,15 +155,22 @@ screenshots alone and never asked for `elements`.
   workspace, the owning server (`host:pid`), the profile, and the expiry time.
 - **How it ends:**
   - the agent calls `desktop_destroy`;
-  - the TTL passes, and the reaper (every 15 s) destroys it, whichever server owns it;
+  - the TTL passes. **The desktop enforces this itself** (#1159): the guest's session script ends
+    at `ttl_seconds`, which stops the container, and it was created with `--rm`, so it's also
+    removed. An allowlisted desktop's proxy runs under the same limit, also `--rm`. No SwarmKit
+    process has to be alive. The server's reaper (every 15 s) does the same as a backstop;
   - the server that created it exits, and removes everything it owns;
   - the server was killed instead, and the next server started for the workspace removes every
     desktop whose owner process is gone (on this host) or whose time is up;
   - **slice 3:** the run that created it ends, however it ends. This needs the runtime to pass the
     run id to the server with each call and to tell it when a run ends. Until then, in
     `swarmkit serve`, where one MCP server outlives many runs, the TTL is the bound.
-- **Orphans.** Because the lease is on the container, cleaning up never depends on one process's
-  memory. A killed server's desktop is removed by the next one's sweep (tested with `kill -9`).
+- **Orphans.** Because the lease and the time limit live with the container, cleaning up never
+  depends on one process's memory. A killed server's desktop goes at its time limit with nothing
+  else running (tested with `kill -9`, no sweep). The startup sweep removes it sooner, and also
+  removes the internal network an allowlisted desktop leaves behind, which Docker never removes
+  on its own. The reaper belongs outside the process that took the lease: credit to the comment on
+  #1155.
 - **Limits.** `max_concurrent` per workspace. `create` past it is refused with the reason, not queued.
 
 ## Governance

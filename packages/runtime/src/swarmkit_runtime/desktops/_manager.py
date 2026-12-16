@@ -156,7 +156,13 @@ class DesktopManager:
         # internal network whose only way out is a proxy that admits the listed hosts.
         from swarmkit_runtime.executors._egress import egress_for  # noqa: PLC0415
 
-        return egress_for(self.backend.runtime, profile.network, profile.allow, desktop_id)
+        return egress_for(
+            self.backend.runtime,
+            profile.network,
+            profile.allow,
+            desktop_id,
+            ttl_seconds=profile.ttl_seconds,
+        )
 
     def get(self, desktop_id: str) -> Desktop:
         desktop = self._desktops.get(desktop_id)

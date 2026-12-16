@@ -94,8 +94,9 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
 - **Typing is never a command:** every guest command is an argv. A model that types
   `; rm -rf / $(id)` puts that text in the editor and nothing runs.
 - **Nothing outlives its time limit.** A desktop is removed when the agent destroys it, when its
-  `ttl_seconds` passes, or when its server exits. If the server is killed instead, the next server
-  started for the workspace removes the desktop.
+  server exits, or when its `ttl_seconds` passes. The desktop keeps that limit itself: its
+  container stops and removes itself at the limit, along with an allowlisted desktop's proxy, even
+  if the server was killed and nothing else is running.
 
 A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
 content. A VM backend for that is planned.

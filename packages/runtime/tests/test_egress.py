@@ -157,3 +157,27 @@ async def test_e2e_allowlist_permits_only_listed_hosts() -> None:
 
         assert "OK" in await _reach("example.com")  # allowlisted
         assert "DENIED" in await _reach("api.github.com")  # not on the list
+
+
+@pytest.mark.asyncio
+async def test_a_time_limit_bounds_the_proxy_without_this_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disposable desktops (#1159): the proxy stops and is removed at the limit even if the
+    process that started it is killed. Without a limit (executors), the launch is unchanged."""
+    runs: list[str] = []
+
+    async def _fake_run(runtime: str, *args: str, stdin: str | None = None) -> tuple[int, str, str]:
+        if args[:2] == ("run", "-d"):
+            runs.append(" ".join(args))
+        return (0, "", "")
+
+    monkeypatch.setattr(E, "_run", _fake_run)
+    async with egress_for("docker", "allowlist", ["a.example"], "desk-1234567", ttl_seconds=600):
+        pass
+    async with egress_for("docker", "allowlist", ["a.example"], "abcdef012345"):
+        pass
+    bounded, unbounded = runs
+    assert bounded.startswith("run -d --rm --name swarmkit-proxy-desk-1234567")
+    assert " timeout 600 tinyproxy -d " in bounded
+    assert "--rm" not in unbounded and "timeout" not in unbounded
