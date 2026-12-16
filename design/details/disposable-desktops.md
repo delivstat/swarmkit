@@ -108,6 +108,40 @@ The reference library ships a `desktop` skill set: one `mcp_tool` skill per tool
 `effects`. A workspace grants the set, or part of it, to an agent like any other skills. An agent
 that may only look gets `desktop_screenshot` and `desktop_elements`, and nothing else.
 
+## How control works
+
+The model never touches the desktop directly. It sees the screen and acts through tool calls, in
+SwarmKit's ordinary tool loop:
+
+```text
+Task: write 'Order 7193 approved' in the open editor and save it as /home/user/note.txt
+
+model  → desktop_screenshot(d1)                ← PNG of the screen: an empty Mousepad window
+model  → desktop_click(d1, x=600, y=300)       server: xdotool mousemove 600 300 click 1
+                                               ← screenshot: the text area has focus
+model  → desktop_type(d1, "Order 7193 approved")    server: xdotool type -- '…'
+model  → desktop_key(d1, "ctrl+s")             ← screenshot: the Save As dialog
+model  → desktop_type(d1, "/home/user/note.txt")
+model  → desktop_click(d1, x=1143, y=765)      ← screenshot: the title bar reads ~/note.txt
+model  → desktop_read_file(d1, "/home/user/note.txt")   ← "Order 7193 approved"
+```
+
+- **Eyes.** The server captures the virtual screen inside the guest (`import -window root`) and
+  returns it as `ImageContent`, which reaches the model on every provider (1.274.2).
+- **Hands.** Each input tool becomes an `xdotool` command inside the guest, which sends real X input
+  events to the virtual screen. The app can't tell it from a person.
+- **Elements.** The server walks the accessibility tree (AT-SPI, what screen readers use) and
+  returns visible controls with their centres: `1: menu "File" (339,179)`. A model that's weak at
+  reading pixels clicks by number.
+- **The loop** is the runtime's tool loop, unchanged: tool calls, then the results with the latest
+  screenshot. Governance sits on every call, so a gated action waits for a person before the server
+  runs it.
+
+**Spike (2026-12-16, `examples/desktop-spike/`).** `moonshotai/kimi-k3` on OpenRouter did the task
+above through six such tools: 8 turns, 23 s and $0.04. It ran against a Debian container with no
+network, no capabilities and a non-root user, and nothing was left running afterwards. It used the
+screenshots alone and never asked for `elements`.
+
 ## Lifecycle: nothing outlives its run
 
 - **Leases.** Each desktop is created with a lease: the run id, the profile's `ttl`, and the
