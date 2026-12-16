@@ -8,6 +8,7 @@ See ``design/details/decision-skills.md``, ``design/details/mcp-client.md``,
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
@@ -16,6 +17,7 @@ from swarmkit_runtime.commands._config import CommandPackConfig
 from swarmkit_runtime.commands._governed import check_command_permission
 from swarmkit_runtime.commands._runner import CommandExecutionError, run_command
 from swarmkit_runtime.governance import GovernanceProvider
+from swarmkit_runtime.mcp._approvals import InboxToolApprovals
 from swarmkit_runtime.mcp._client import MCPClientManager
 from swarmkit_runtime.mcp._governed import check_mcp_permission
 from swarmkit_runtime.model_providers import (
@@ -25,6 +27,7 @@ from swarmkit_runtime.model_providers import (
 )
 from swarmkit_runtime.model_providers._registry import ModelProviderProtocol
 from swarmkit_runtime.prerequisites import Requires
+from swarmkit_runtime.review import FileReviewQueue
 from swarmkit_runtime.skills import ResolvedSkill, impl_get
 
 if TYPE_CHECKING:
@@ -125,6 +128,15 @@ async def execute_skill(  # noqa: PLR0911
     return f"[skill:{skill.id}] Unknown implementation type: {impl_type}"
 
 
+def _input_as_shown(input_text: str) -> dict[str, Any]:
+    """What a person approving a `strict` call sees: the JSON the agent sent, else its text."""
+    try:
+        parsed = json.loads(input_text)
+    except (json.JSONDecodeError, TypeError):
+        return {"input": input_text}
+    return parsed if isinstance(parsed, dict) else {"input": input_text}
+
+
 async def _execute_command(
     skill: ResolvedSkill,
     *,
@@ -166,6 +178,10 @@ async def _execute_command(
         scopes=scopes,
         skill_id=skill.id,
         requires=requires,
+        arguments=_input_as_shown(input_text),
+        approvals=(
+            InboxToolApprovals(FileReviewQueue(Path(workspace_root))) if workspace_root else None
+        ),
     )
     if not allowed:
         return f"[skill:{skill.id}]{DENIED_MARK}{reason}"

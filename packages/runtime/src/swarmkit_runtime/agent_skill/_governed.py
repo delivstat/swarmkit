@@ -10,9 +10,13 @@ written for "provider/container/member" reads an agent call without a new vocabu
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from swarmkit_runtime import prerequisites
 from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.governance import GovernanceProvider
+from swarmkit_runtime.mcp._approvals import ToolApprovals, ToolCallRequest, ask_a_person
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.telemetry import record_governance_decision
 
@@ -27,6 +31,8 @@ async def check_agent_permission(
     skill_id: str,
     scopes: frozenset[str] = frozenset(),
     requires: Requires | None = None,
+    arguments: Mapping[str, Any] | None = None,
+    approvals: ToolApprovals | None = None,
 ) -> tuple[bool, str]:
     """``(allowed, reason)`` for calling the agent this skill names."""
     unmet = prerequisites.missing(
@@ -43,21 +49,45 @@ async def check_agent_permission(
             f"skill '{skill_id}' is readonly and its effects are '{spec.effects}'; only a skill "
             "declaring `effects: read` may be called under readonly",
         )
-    if spec.permission == "open" or governance is None:
+    if spec.permission == "open":
         return True, ""
 
     kind = "topology" if spec.is_local else "card"
-    decision = await governance.evaluate_action(
-        agent_id=agent_id,
-        action=f"agent:call:{kind}:{spec.target}",
-        scopes_required=scopes,
-        context={
+    reason = ""
+    if governance is not None:
+        context: dict[str, object] = {
             "server_permission": spec.permission,
             "effects": spec.effects,
             "provider": "agent",
             "container": kind,
             "member": spec.target,
-        },
-    )
-    record_governance_decision(decision="allow" if decision.allowed else "deny", scope="agent:call")
-    return decision.allowed, decision.reason
+        }
+        if spec.permission == "strict":
+            context["approval"] = "pending"  # a person is asked next (#1157)
+        decision = await governance.evaluate_action(
+            agent_id=agent_id,
+            action=f"agent:call:{kind}:{spec.target}",
+            scopes_required=scopes,
+            context=context,
+        )
+        record_governance_decision(
+            decision="allow" if decision.allowed else "deny", scope="agent:call"
+        )
+        if not decision.allowed:
+            return False, decision.reason
+        reason = decision.reason
+    if spec.permission == "strict":
+        return await ask_a_person(
+            approvals,
+            governance,
+            ToolCallRequest(
+                agent_id=agent_id,
+                server_id=kind,
+                tool_name=spec.target,
+                provider="agent",
+                skill_id=skill_id,
+                arguments=arguments,
+            ),
+            scope="agent:call",
+        )
+    return True, reason

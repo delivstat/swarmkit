@@ -17,13 +17,12 @@ from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
 from swarmkit_runtime._run_scope import current_run_id
-from swarmkit_runtime.mcp._approvals import ToolCallRequest
+from swarmkit_runtime.mcp._approvals import ToolCallRequest, ask_a_person
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.telemetry import record_governance_decision
 
 if TYPE_CHECKING:
     from swarmkit_runtime.governance import GovernanceProvider
-    from swarmkit_runtime.mcp._approvals import ToolApprovals
     from swarmkit_runtime.mcp._client import MCPClientManager, ToolResponse
 
 
@@ -123,8 +122,8 @@ async def check_mcp_permission(
             return False, decision.reason
         reason = decision.reason
     if permission == "strict":
-        return await _ask_a_person(
-            mcp_manager,
+        return await ask_a_person(
+            getattr(mcp_manager, "approvals", None),
             governance,
             ToolCallRequest(
                 agent_id=agent_id,
@@ -134,26 +133,9 @@ async def check_mcp_permission(
                 run_id=run_id,
                 arguments=arguments,
             ),
+            scope="mcp:call",
         )
     return True, reason
-
-
-async def _ask_a_person(
-    mcp_manager: MCPClientManager | None,
-    governance: GovernanceProvider | None,
-    call: ToolCallRequest,
-) -> tuple[bool, str]:
-    """`strict`: a person approves this one call, or it doesn't run. No approver is a denial."""
-    approvals: ToolApprovals | None = getattr(mcp_manager, "approvals", None)
-    if approvals is None:
-        record_governance_decision(decision="deny", scope="mcp:call")
-        return False, (
-            f"server '{call.server_id}' is strict: each call needs a person's approval, and this "
-            "runtime has no approval inbox to ask through, so the call was not run"
-        )
-    outcome = await approvals.request(call, governance)
-    record_governance_decision(decision="allow" if outcome.granted else "deny", scope="mcp:call")
-    return outcome.granted, outcome.reason
 
 
 async def governed_mcp_call(

@@ -108,7 +108,8 @@ swarmkit logs examples/hello-swarm/workspace --last 1     # look for run.attachm
 
 - The pack's commands were checked and exposed at load; a `pack:` grant expanded to the read
   commands; each call went through the same permission seam as an MCP tool (`readonly` denies a
-  `write` command, fail-closed).
+  `write` command, fail-closed; `strict` makes each call wait in the review inbox for a person,
+  with its input shown).
 - The attachment rode beside the input in one model call and left a checkable digest in the audit.
 
 ## Learn more

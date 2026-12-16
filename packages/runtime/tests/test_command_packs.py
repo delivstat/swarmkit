@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from swarmkit_runtime.commands import (
@@ -31,6 +32,8 @@ from swarmkit_runtime.commands._config import (
     DEFAULT_TIMEOUT_SECONDS,
 )
 from swarmkit_runtime.governance import PolicyDecision
+from swarmkit_runtime.governance._mock import MockGovernanceProvider
+from swarmkit_runtime.mcp._approvals import ApprovalOutcome, ToolCallRequest
 
 
 def spec(**kw: object) -> CommandSpecConfig:
@@ -416,3 +419,103 @@ class TestOutputParsing:
             }
         )
         assert asyncio.run(run_command(p, p.commands["l"], arguments={})).parsed == ["a", "b"]
+
+
+class _Approver:
+    """A person who answers `strict` calls with a fixed decision, and remembers what they saw."""
+
+    def __init__(self, granted: bool, reason: str = "") -> None:
+        self.granted, self.reason = granted, reason
+        self.seen: list[ToolCallRequest] = []
+
+    async def request(self, call: ToolCallRequest, governance: object) -> ApprovalOutcome:
+        self.seen.append(call)
+        return ApprovalOutcome(self.granted, "operator", self.reason)
+
+
+class _Deny(FakeGovernance):
+    async def evaluate_action(self, **kw: Any) -> PolicyDecision:
+        await super().evaluate_action(**kw)
+        return PolicyDecision(allowed=False, reason="policy says no", tier=1)
+
+
+class TestStrictAsksAPerson:
+    """#1157: `strict` on a command pack waits for a person, as it does on an MCP server."""
+
+    def test_approved_runs(self) -> None:
+        gov, person = FakeGovernance(), _Approver(True, "approved by ops: fine")
+        p = pack(permission="strict")
+        allowed, reason = gate(
+            p, p.commands["echo"], gov, approvals=person, arguments={"text": "hi"}
+        )
+        assert allowed and reason == "approved by ops: fine"
+        (call,) = person.seen
+        assert (call.provider, call.server_id, call.tool_name) == ("command", "p", "echo")
+        assert call.arguments == {"text": "hi"}
+        context = gov.calls[0]["context"]
+        assert isinstance(context, dict) and context["approval"] == "pending"
+
+    def test_rejected_is_denied_with_the_reason(self) -> None:
+        p = pack(permission="strict")
+        allowed, reason = gate(
+            p, p.commands["echo"], FakeGovernance(), approvals=_Approver(False, "rejected: no")
+        )
+        assert not allowed and reason == "rejected: no"
+
+    def test_no_approver_denies(self) -> None:
+        p = pack(permission="strict")
+        allowed, reason = gate(p, p.commands["echo"], FakeGovernance())
+        assert not allowed and "command pack 'p' is strict" in reason
+
+    def test_no_provider_still_asks(self) -> None:
+        person = _Approver(True)
+        p = pack(permission="strict")
+        allowed, _ = gate(p, p.commands["echo"], None, approvals=person)
+        assert allowed and len(person.seen) == 1
+
+    def test_a_policy_denial_never_reaches_a_person(self) -> None:
+        person = _Approver(True)
+        p = pack(permission="strict")
+        allowed, reason = gate(p, p.commands["echo"], _Deny(), approvals=person)
+        assert not allowed and reason == "policy says no"
+        assert person.seen == []
+
+    def test_the_default_provider_lets_it_be_asked(self) -> None:
+        person = _Approver(True)
+        p = pack(permission="strict")
+        allowed, _ = gate(p, p.commands["echo"], MockGovernanceProvider(), approvals=person)
+        assert allowed and len(person.seen) == 1
+
+
+def test_a_strict_command_waits_in_the_workspace_inbox(tmp_path: Any) -> None:
+    """Wiring: the command path asks through the workspace's review inbox; approval runs it."""
+    from swarmkit_runtime.langgraph_compiler._skill_executor import (  # noqa: PLC0415
+        _execute_command,
+    )
+    from swarmkit_runtime.review import FileReviewQueue  # noqa: PLC0415
+
+    impl = {"type": "command", "pack": "p", "command": "echo"}
+    skill = type("S", (), {"id": "say", "raw": type("R", (), {"implementation": impl,
+                                                              "iam": None})()})()  # fmt: skip
+    queue = FileReviewQueue(tmp_path)
+
+    async def scenario() -> object:
+        async def approve_when_asked() -> None:
+            while not (pending := queue.list_pending()):
+                await asyncio.sleep(0.05)
+            assert pending[0].output["arguments"] == '{"input": "hello"}'
+            queue.resolve(pending[0].id, "approved", "fine")
+
+        answer = asyncio.create_task(approve_when_asked())
+        out = await _execute_command(
+            skill,
+            input_text="hello",
+            command_packs={"p": pack(permission="strict")},
+            governance=MockGovernanceProvider(),
+            agent_id="a",
+            workspace_root=str(tmp_path),
+        )
+        await asyncio.wait_for(answer, 5)  # an item that never arrives fails, not hangs
+        return out
+
+    assert str(asyncio.run(scenario())).strip() == "hello"

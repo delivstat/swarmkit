@@ -1,6 +1,6 @@
 ---
 title: The strict tier opens a real approval
-status: implementing
+status: shipped
 issue: "#1157"
 ---
 
@@ -18,9 +18,6 @@ Make the MCP permission tiers mean what the docs say, under every governance pro
 
 ## Non-goals
 
-- **Command packs and agent skills under `strict`:** they pass the tier to the provider the same way
-  and have the same gap. They follow in a second PR on #1157, reusing this mechanism, so this diff
-  stays one live path.
 - **Multi-party approval or roles for tool calls.** One approval from anyone who may resolve the
   workspace's review inbox. A gate needing quorum is a funnel's job.
 - **Remembering approvals.** Each call is approved on its own. Trust accrual (harness relay) is not
@@ -43,9 +40,14 @@ model path, the harness gateway, both MCP front doors and the invoke route), not
    (`mcp.approval_requested`, `mcp.approval_response`, with the responder).
    No inbox (a manager built without one) is a denial: `strict` fails closed.
 
-The mock provider's own `strict` rule becomes "deny unless `approval` is `pending`". Callers that
-don't open approvals yet (command packs, agent skills) keep today's denial, and the MCP path, which
-will ask a person, isn't denied first.
+The mock provider's own `strict` rule becomes "deny unless `approval` is `pending`", so a path
+that will ask a person isn't denied first, and any caller that opens no approval still is.
+
+**Command packs and agent skills** (second PR on #1157) get the same flow through the same
+`ask_a_person`: `check_command_permission` asks through the workspace's inbox (the command
+executor already knows the workspace root), and `check_agent_permission` through the run context's
+review queue. Audit events are named by provider: `command.approval_requested`,
+`agent.approval_response`, and so on.
 
 `ToolApprovals` is a small protocol held by `MCPClientManager`; the workspace runtime gives it the
 inbox approver, `InboxToolApprovals(FileReviewQueue(root))`. Tests give it a fake.
@@ -66,7 +68,9 @@ agent → desktop_type(...)      policy: allowed (approval pending)
 - **`strict`:** approved runs the call; rejected denies with the comment; a timeout denies; no inbox
   denies; a policy denial never opens an item; the item shows the arguments.
 - **Audit:** request and response are recorded with the responder.
-- **The mock:** `strict` without `approval: pending` still denies (command packs, agent skills).
+- **The mock:** `strict` without `approval: pending` still denies.
+- **Command packs and agent skills:** approved, rejected, no approver, no provider, a policy denial
+  never asks; and a wiring test each, through the workspace inbox and the run's review queue.
 
 ## Demo plan
 
