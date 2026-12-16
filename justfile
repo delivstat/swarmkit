@@ -107,6 +107,10 @@ demo-ollama-think:
 demo-providers:
     uv run python packages/runtime/demos/declarative_providers.py
 
+# Demo: a screenshot a tool returns reaches the model, which reads it (live: needs a key or a local Ollama).
+demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
+    uv run python packages/runtime/demos/tool_image_live.py {{provider}} {{model}}
+
 # Demo: drive a running `swarmkit serve` over the AG-UI protocol (needs `swarmkit serve` in another terminal).
 demo-ag-ui:
     uv run python examples/ag-ui/demo.py

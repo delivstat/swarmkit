@@ -164,7 +164,9 @@ def check_just_targets(path: Path, text: str) -> list[Issue]:
     justfile = (REPO / "justfile").read_text()
     if _rel(path) in HISTORICAL:
         return []
-    targets = set(re.findall(r"^([a-z][a-z0-9-]*):", justfile, re.M))
+    # A recipe may take parameters (`run *args:`, `skill-liveness workspace="reference":`); a
+    # setting or variable (`set shell := …`) is `:=`, which is not a recipe.
+    targets = set(re.findall(r"^([a-z][a-z0-9-]*)(?:[ \t][^:\n]*)?:(?!=)", justfile, re.M))
     out = []
     # Only in a code context. "just want to check" is English, and treating it as a target was the
     # single noisiest false positive in the first run.

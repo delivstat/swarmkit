@@ -106,8 +106,34 @@ your tool (e.g. docs-reader view_image)
        └─ langgraph_compiler/_skill_executor.py
             └─ ContentBlock(type="image", image_data=…, image_media_type=…)
                  ├─ model_providers/_openai.py    → {"type": "image_url", "image_url": {"url": "data:…"}}
-                 └─ model_providers/_anthropic.py → {"type": "image", "source": {"type": "base64", …}}
+                 ├─ model_providers/_anthropic.py → {"type": "image", "source": {"type": "base64", …}}
+                 ├─ model_providers/_google.py    → an inline-data part
+                 └─ model_providers/_ollama.py    → "images": [<base64>]
 ```
+
+**Where the image sits in the turn.** The tool loop sends the tool's text result and its images
+together. Anthropic and Google carry both in one message. Ollama and the OpenAI-compatible
+families can't put an image in a `tool` message, so the tool replies come first, straight after the
+assistant's call, and the images follow as a `user` message (1.274.1). Ollama keeps the whole tool
+history too: before 1.274.2 it dropped the model's tool calls and their results, so a local model
+never saw what its tools returned.
+
+**Check it with a real model** — two calls, about a fraction of a cent:
+
+```bash
+just demo-tool-image                          # openrouter, moonshotai/kimi-k3
+just demo-tool-image ollama <vision-model>    # any provider id and model
+```
+
+```text
+provider=openrouter model=moonshotai/kimi-k3
+1. tool calls: ['screenshot'] (2.8s)
+2. answer: 'VIOLET-7193' (2.1s)
+PASS: the model read the screenshot
+```
+
+The code is only in the screenshot (`packages/runtime/demos/fixtures/confirmation-screen.png`), so
+a PASS means the image reached the model through the same message builder a swarm uses.
 
 Provider coverage follows the family: OpenRouter, Groq and every other provider declared over
 `openai-compatible` gets the image part from `_openai.py` for free. A provider YAML can switch

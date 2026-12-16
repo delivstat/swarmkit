@@ -60,6 +60,12 @@ class TestItMustNotFire:
         doc.write_text("If you just want to look around, open the portal.")
         assert not _m.check_just_targets(doc, doc.read_text())
 
+    def test_a_recipe_with_parameters_is_a_just_target(self, tmp_path: Path) -> None:
+        """`run *args:` and `skill-liveness workspace="reference":` used to read as missing."""
+        doc = tmp_path / "d.md"
+        doc.write_text("Run `just run hello` or `just skill-liveness` or `just e2e`.")
+        assert not _m.check_just_targets(doc, doc.read_text())
+
     def test_a_link_inside_a_code_fence_is_an_illustration(self, tmp_path: Path) -> None:
         """`getting-an-image-to-a-model.md` shows a deliberately broken path as its subject."""
         doc = tmp_path / "d.md"
