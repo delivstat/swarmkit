@@ -249,6 +249,14 @@ async def desktop_rejected(desktop_id: str) -> str:
     return json.dumps({"on_reject": action, "message": message})
 
 
+@server.tool(annotations=_READ)
+async def desktop_approval(tool: str, desktop_id: str = "", profile: str = "") -> str:
+    """Called by the SwarmKit runtime, not by agents: does this call need a person's approval
+    under its profile's `approve:` list? Returns "strict" or ""."""
+    needed = _mgr().requires_approval(tool, desktop_id=desktop_id, profile_id=profile)
+    return "strict" if needed else ""
+
+
 @server.tool(annotations=_WRITE)
 async def desktop_end_run() -> str:
     """Called by the SwarmKit runtime, not by agents: the calling run has ended. Destroys the

@@ -726,6 +726,30 @@ class MCPClientManager:
             except Exception:  # cleanup only; logged, never raised
                 _logger.warning("could not end run %s's desktops on %s", run_id, server_id)
 
+    async def desktop_requires_approval(
+        self, server_id: str, tool_name: str, arguments: dict[str, Any] | None
+    ) -> bool:
+        """Whether a desktop profile's ``approve:`` makes this call strict (§6). Fails closed: a
+        desktop server that can't be asked means the call waits for a person."""
+        if not self.is_desktop_server(server_id) or not tool_name.startswith("desktop_"):
+            return False
+        if tool_name in (DESKTOP_APPROVAL, DESKTOP_END_RUN, DESKTOP_REJECTED):
+            return False
+        args = arguments or {}
+        query = {
+            "tool": tool_name,
+            "desktop_id": str(args.get("desktop_id", "")),
+            "profile": str(args.get("profile", "")),
+        }
+        try:
+            response = await self.call_tool(server_id, DESKTOP_APPROVAL, query)
+            blocks = getattr(response.data, "content", None) or []
+            raw = next((getattr(b, "text", "") for b in blocks if getattr(b, "text", "")), "")
+        except Exception:
+            _logger.warning("could not ask %s whether %s needs approval", server_id, tool_name)
+            return True
+        return raw.strip() == "strict"
+
     async def desktop_rejected(self, server_id: str, desktop_id: str) -> tuple[str, str]:
         """Apply a desktop profile's ``on_reject``; ``(on_reject, message)``, keep on any error."""
         if not self.is_desktop_server(server_id) or server_id not in self._sessions:
@@ -865,6 +889,7 @@ def _idle_ttl_s() -> int:
 #: (``swarmkit_runtime.desktops._server``; resumable-approvals.md §3, §5).
 DESKTOP_END_RUN = "desktop_end_run"
 DESKTOP_REJECTED = "desktop_rejected"
+DESKTOP_APPROVAL = "desktop_approval"
 DESKTOP_RUN_META = "swarmkit/run_id"
 
 _logger = logging.getLogger(__name__)

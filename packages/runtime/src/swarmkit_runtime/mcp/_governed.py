@@ -12,6 +12,7 @@ module is that single chokepoint, so no caller can route around it.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +96,17 @@ async def check_mcp_permission(
             f"server '{server_id}' is readonly and tool '{tool_name}' {detail}. "
             "Declare it under the server's `effects:` map to allow it."
         )
+    if permission != "strict":
+        # A desktop profile's `approve:` raises chosen actions to strict, never lowers anything
+        # (resumable-approvals.md §6). Only a desktop server is asked; for any other, no call.
+        # Only a real coroutine, and only a literal True: a stand-in manager (a mock) mustn't
+        # make every call strict, or crash it.
+        _approve = getattr(mcp_manager, "desktop_requires_approval", None)
+        if (
+            inspect.iscoroutinefunction(_approve)
+            and await _approve(server_id, tool_name, arguments) is True
+        ):
+            permission = "strict"
     if permission == "open":
         return True, ""
     reason = ""
@@ -169,7 +181,7 @@ async def desktop_on_reject(
     if status not in REJECTING or not tool_name.startswith("desktop_") or not desktop_id:
         return ""
     rejected = getattr(mcp_manager, "desktop_rejected", None)
-    if rejected is None:
+    if not inspect.iscoroutinefunction(rejected):
         return ""
     action, message = await rejected(server_id, desktop_id)
     if action == "stop":

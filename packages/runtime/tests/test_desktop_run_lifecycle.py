@@ -321,3 +321,86 @@ async def test_on_reject_is_read_from_the_server() -> None:
     assert await manager.desktop_rejected("srv", "desk-1") == ("destroy", "gone")
     plain, _ = _client(desktop=False)
     assert await plain.desktop_rejected("srv", "desk-1") == ("keep", "")
+
+
+# ---- approve: (§6) -------------------------------------------------------------------------
+
+
+class _AskingSession(_Session):
+    """A desktop server whose profile approves `desktop_type` only."""
+
+    def __init__(self, broken: bool = False) -> None:
+        super().__init__()
+        self.broken = broken
+        self.asked: list[dict[str, Any]] = []
+
+    async def call_tool(
+        self, name: str, arguments: Any = None, *, meta: dict[str, Any] | None = None
+    ) -> Any:
+        if self.broken:
+            raise RuntimeError("server gone")
+        self.asked.append({"name": name, **(arguments or {})})
+        verdict = "strict" if (arguments or {}).get("tool") == "desktop_type" else ""
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=verdict)], isError=False)
+
+
+def _asking(*, broken: bool = False) -> tuple[MCPClientManager, _AskingSession]:
+    manager, _ = _client(desktop=True)
+    session = _AskingSession(broken)
+    manager._sessions["srv"] = session  # type: ignore[assignment]
+
+    async def _get(server_id: str) -> Any:
+        return session
+
+    manager.get_session = _get  # type: ignore[method-assign]
+    return manager, session
+
+
+@pytest.mark.asyncio
+async def test_the_profile_makes_a_call_strict() -> None:
+    manager, session = _asking()
+    args = {"desktop_id": "desk-1", "text": "hello"}
+    assert await manager.desktop_requires_approval("srv", "desktop_type", args)
+    assert not await manager.desktop_requires_approval("srv", "desktop_click", args)
+    assert session.asked[0] == {
+        "name": "desktop_approval",
+        "tool": "desktop_type",
+        "desktop_id": "desk-1",
+        "profile": "",
+    }
+    # The runtime's own lifecycle calls are never asked about.
+    assert not await manager.desktop_requires_approval("srv", "desktop_end_run", {})
+    assert len(session.asked) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_cannot_be_asked_fails_closed() -> None:
+    manager, _ = _asking(broken=True)
+    assert await manager.desktop_requires_approval("srv", "desktop_click", {"desktop_id": "d"})
+
+
+@pytest.mark.asyncio
+async def test_another_server_is_never_asked() -> None:
+    plain, session = _client(desktop=False)
+    assert not await plain.desktop_requires_approval("srv", "desktop_type", {})
+    assert session.metas == []
+
+
+@pytest.mark.asyncio
+async def test_an_approved_action_waits_for_a_person_under_a_cautious_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end through the runtime: the server's tier is not strict, the profile is."""
+    rt, desktops, _model, ws = _runtime(tmp_path, monkeypatch)
+    desktops.get_permission = lambda server_id, tool_name: "cautious"  # type: ignore[method-assign]
+    asked: list[str] = []
+
+    async def _requires(server_id: str, tool_name: str, arguments: Any) -> bool:
+        asked.append(tool_name)
+        return True
+
+    desktops.desktop_requires_approval = _requires  # type: ignore[attr-defined]
+    review_id = await _park(rt, ws)
+    item = FileReviewQueue(ws).get(review_id)
+    assert item is not None and item.output["tool"] == "desktop_click"
+    assert asked == ["desktop_click"] and desktops.calls == []

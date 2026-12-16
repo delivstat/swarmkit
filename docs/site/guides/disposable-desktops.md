@@ -47,6 +47,7 @@ desktops:
       limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800, hold_seconds: 7200 }
       network: deny                 # or allowlist, with allow: [host, …]
       on_reject: keep               # after a refused call: keep, destroy, or stop the run
+      approve: [type, key]          # these actions wait for a person on this profile's desktops
       files:
         - { from: fixtures/notes.txt, to: /home/user/notes.txt }   # copied in, never mounted
 ```
@@ -112,6 +113,16 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
   that run's desktops are destroyed, even under `swarmkit serve`, where the server outlives runs.
   A run that parks keeps them.
 
+## Actions that wait for a person
+
+A profile's `approve:` lists the actions that need a person's approval on its desktops: `create`
+(for `desktop_create` with this profile), `click`, `type`, `key`, `scroll`, `destroy`. Each such
+call waits in the review inbox with its arguments, exactly as if the tool were `strict`, and can
+park the run (see [approvals that wait](../reference/workspace.md#approvals-that-wait)). It only
+adds approvals: a server that is `strict` stays strict for every call, and `readonly` still refuses
+writes. For a whole server, or a tool on every profile, `permission: strict` and
+`permission_overrides` still work.
+
 ## When a person says no
 
 What a refused call does depends on the answer, and for a desktop on its profile's `on_reject`:
@@ -129,10 +140,7 @@ content. A VM backend for that is planned.
 
 These come in later slices of the design:
 
-- **Approval gates per action.** Today a person can approve every call to the server: set
-  `permission: strict` on it, or `permission_overrides: {desktop_type: strict}` for chosen tools,
-  and each call waits in the review inbox with its arguments. Per-profile gates (`approve:` in a
-  profile) come next.
+- **Desktop actions in the audit log,** and screenshots kept as run artifacts.
 - **Numbered on-screen elements**, running commands, and reading or writing files.
 - **Watching a desktop live**, and the VM backend.
 

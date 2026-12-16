@@ -355,7 +355,10 @@ class TestTools:
     async def test_reads_and_writes_are_labelled(self) -> None:
         tools = {t.name: t for t in await srv.server.list_tools()}
         reads = {n for n, t in tools.items() if t.annotations and t.annotations.readOnlyHint}
-        assert reads == {"desktop_profiles", "desktop_list", "desktop_screenshot"}
+        assert reads == {
+            "desktop_profiles", "desktop_list", "desktop_screenshot",
+            "desktop_approval",  # the runtime asking whether a call needs a person
+        }  # fmt: skip
         assert set(tools) - reads == {
             "desktop_create", "desktop_click", "desktop_type", "desktop_key",
             "desktop_scroll", "desktop_destroy",
@@ -771,3 +774,53 @@ class TestRunLifecycle:
 
     async def test_outside_a_request_there_is_no_run(self) -> None:
         assert srv._calling_run() == ""
+
+
+_APPROVE = """
+desktops:
+  profiles:
+    - {id: guarded, description: G., image: {packages: [mousepad]}, approve: [create, type, key]}
+    - {id: free, description: F., image: {packages: [mousepad]}}
+"""
+
+
+@pytest.mark.asyncio
+class TestApprove:
+    async def test_the_profile_decides_which_actions_wait_for_a_person(
+        self, tmp_path: Path
+    ) -> None:
+        m, _, _ = _manager(tmp_path, _APPROVE)
+        assert m.requires_approval("desktop_create", profile_id="guarded")
+        assert not m.requires_approval("desktop_create", profile_id="free")
+        guarded = await m.create("guarded")
+        free = await m.create("free")
+        assert m.requires_approval("desktop_type", desktop_id=guarded.id)
+        assert m.requires_approval("desktop_key", desktop_id=guarded.id)
+        assert not m.requires_approval("desktop_click", desktop_id=guarded.id)
+        assert not m.requires_approval("desktop_type", desktop_id=free.id)
+        assert not m.requires_approval("desktop_type", desktop_id="desk-unknown")
+
+    async def test_the_server_answers_strict_or_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        m, _, _ = _manager(tmp_path, _APPROVE)
+        monkeypatch.setattr(srv, "_manager", m)
+        assert await srv.desktop_approval("desktop_create", profile="guarded") == "strict"
+        assert await srv.desktop_approval("desktop_create", profile="free") == ""
+
+
+def test_an_unknown_action_in_approve_is_refused_by_the_schema(tmp_path: Path) -> None:
+    from swarmkit_schema import validate  # noqa: PLC0415
+
+    doc = {
+        "apiVersion": "swarmkit/v1",
+        "kind": "Workspace",
+        "metadata": {"id": "w", "name": "W"},
+        "desktops": {
+            "profiles": [
+                {"id": "d", "description": "D.", "image": {"packages": ["x"]}, "approve": ["rm"]}
+            ]
+        },
+    }
+    with pytest.raises(Exception, match="rm"):
+        validate("workspace", doc)

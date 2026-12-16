@@ -43,6 +43,8 @@ class DesktopProfile:
     hold_seconds: int = 7200
     #: After a rejected or expired call: ``keep``, ``destroy``, or ``stop`` the run.
     on_reject: str = "keep"
+    #: Actions that wait for a person on desktops of this profile (``click``, ``type``, …).
+    approve: frozenset[str] = frozenset()
     network: str = "deny"
     allow: tuple[str, ...] = ()
     files: tuple[DesktopFile, ...] = ()
@@ -102,6 +104,7 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         ttl_seconds=int(limits.get("ttl_seconds", 1800)),
         hold_seconds=int(limits.get("hold_seconds", 7200)),
         on_reject=str(raw.get("on_reject", "keep")),
+        approve=frozenset(str(a) for a in raw.get("approve") or ()),
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
