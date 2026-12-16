@@ -230,8 +230,10 @@ and the same on the portal.
    screenshot, click, type, key, scroll, destroy; leases, TTL, reaper and the orphan sweep;
    `deny` / `allowlist` network. The `desktops` block in the schema.
 3. **Governance:** scopes, effects, approval gates, audit events, screenshots through
-   `ArtifactService`, and ending desktops with their run. It depends on #1157: the `readonly` and
-   `strict` tiers are enforced only by the default governance provider today, not under AGT.
+   `ArtifactService`, and ending desktops with their run. The approval mechanism exists since
+   #1157 (`design/details/strict-tier-approval.md`): `strict` on the server, or per tool through
+   `permission_overrides`, already makes each call wait in the review inbox, under every
+   provider. Slice 3 adds per-profile `approve:` lists on top of it.
 4. **Elements, exec and files.**
 5. **The reference workspace (#1149):** a form filled and saved behind an approval, with the same
    topology run on a frontier model and a cheap one, results recorded.

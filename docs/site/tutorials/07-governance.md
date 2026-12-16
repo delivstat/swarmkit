@@ -326,7 +326,7 @@ Two things worth knowing:
 | Enforced by mock | Not enforced by mock |
 |---|---|
 | Decision-skill gates (they run the skill) | IAM scopes — `iam.base_scope` on an agent and `iam.required_scopes` on a skill are evaluated by the provider, and the mock **allows every scope** |
-| MCP permission tiers (`readonly` denies undeclared effects, `strict` requires approval — Level 5) | Policy files |
+| MCP permission tiers (`readonly` denies undeclared effects, `strict` waits for a person's approval in the review inbox, under every provider — Level 5) | Policy files |
 | Circuit breakers | |
 | Funnels and role registries (identity is checked against the registry) | |
 

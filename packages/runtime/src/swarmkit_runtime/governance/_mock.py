@@ -92,7 +92,7 @@ class MockGovernanceProvider(GovernanceProvider):
         """Apply MCP server permission tier rules from context.
 
         Returns a PolicyDecision if the tier forces a decision (readonly
-        denying writes, strict denying unless explicitly approved), or
+        denying writes, strict denying unless the caller will ask a person), or
         None to fall through to normal scope-based evaluation.
         """
         if context is None:
@@ -127,7 +127,10 @@ class MockGovernanceProvider(GovernanceProvider):
                     tier=1,
                 )
 
-        if tier == "strict":
+        # `approval: pending` means the caller asks a person next (the MCP path, #1157), so the
+        # policy only decides whether the call may be asked about. A caller that opens no approval
+        # (command packs, agent skills, for now) still gets the old denial.
+        if tier == "strict" and context.get("approval") != "pending":
             return PolicyDecision(
                 allowed=False,
                 reason=(

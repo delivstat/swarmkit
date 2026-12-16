@@ -169,8 +169,12 @@ class MCPClientManager:
         *,
         workspace_root: Path | None = None,
         credential_service: Any = None,
+        approvals: Any = None,
     ) -> None:
         self._configs = servers or {}
+        #: Who approves a call to a `strict` server (`mcp/_approvals.py`). None means no one can,
+        #: so `strict` calls are denied: the tier fails closed.
+        self.approvals: Any = approvals
         self._workspace_root = workspace_root
         self._sessions: dict[str, ClientSession] = {}
         self._tool_schemas: dict[str, dict[str, dict[str, Any]]] = {}

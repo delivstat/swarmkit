@@ -293,6 +293,11 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
     scopes: frozenset[str] = frozenset()
     if iam and isinstance(iam, dict):
         scopes = frozenset(iam.get("required_scopes", []))
+    try:
+        is_json = input_text.strip().startswith("{")
+        arguments: dict[str, Any] = json.loads(input_text) if is_json else {"input": input_text}
+    except (json.JSONDecodeError, TypeError):
+        arguments = {"input": input_text}
     allowed, reason = await check_mcp_permission(
         mcp_manager,
         governance,
@@ -302,6 +307,7 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         scopes=scopes,
         skill_id=skill.id,
         requires=requires,
+        arguments=arguments,
     )
     if not allowed:
         return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
@@ -312,12 +318,6 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
             f"'{server_id}': workspace declares no mcp_servers. "
             f"Add an entry under `mcp_servers:` in workspace.yaml."
         )
-
-    try:
-        is_json = input_text.strip().startswith("{")
-        arguments: dict[str, Any] = json.loads(input_text) if is_json else {"input": input_text}
-    except (json.JSONDecodeError, TypeError):
-        arguments = {"input": input_text}
 
     import os as _os  # noqa: PLC0415
 

@@ -107,6 +107,10 @@ demo-ollama-think:
 demo-providers:
     uv run python packages/runtime/demos/declarative_providers.py
 
+# Demo: a strict MCP server's calls wait in the review inbox: one approved, one rejected (#1157).
+demo-strict-approval:
+    uv run python packages/runtime/demos/strict_tier_approval.py
+
 # Demo: disposable desktops over MCP: create, click, type, save, screenshot, destroy (needs docker).
 demo-desktop:
     uv run python packages/runtime/demos/desktop_server.py
