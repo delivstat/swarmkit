@@ -38,9 +38,17 @@ class DesktopProfile:
     cpus: float = 2.0
     memory_mb: int = 2048
     ttl_seconds: int = 1800
+    #: The longest the desktop may live while calls to it wait for a person: waiting pauses the
+    #: ttl clock, never past ``created + max_lifetime`` (resumable-approvals.md §4).
+    hold_seconds: int = 7200
     network: str = "deny"
     allow: tuple[str, ...] = ()
     files: tuple[DesktopFile, ...] = ()
+
+    @property
+    def max_lifetime(self) -> int:
+        """Seconds from creation the desktop can never outlive, held or not."""
+        return max(self.ttl_seconds, self.hold_seconds)
 
     def summary(self) -> str:
         """One line an agent reads when choosing a profile."""
@@ -90,6 +98,7 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         cpus=float(limits.get("cpus", 2)),
         memory_mb=int(limits.get("memory_mb", 2048)),
         ttl_seconds=int(limits.get("ttl_seconds", 1800)),
+        hold_seconds=int(limits.get("hold_seconds", 7200)),
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),

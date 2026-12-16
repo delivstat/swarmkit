@@ -3,13 +3,21 @@
 A desktop ends in one of four ways, and only the first depends on the agent:
 
 1. the agent calls ``desktop_destroy``;
-2. its time limit (``ttl_seconds``) passes, and the reaper removes it;
+2. its time limit (``ttl_seconds``) passes, and the reaper removes it (the guest also ends itself);
 3. the server that created it exits: ``shutdown_now`` removes everything it owns;
 4. the server was killed instead: the next server to start for the workspace finds a desktop
    whose owner process is gone and removes it (``sweep``).
 
 Every container carries its lease as labels, so (2) and (4) work across processes, and a desktop
 never depends on this process's memory to be cleaned up.
+
+**Holds** (design/details/resumable-approvals.md §4). While a call to a desktop waits for a person
+(a pending review item names it), its ttl clock is paused: each reaper pass adds the time waited.
+It never passes the deadline label, ``created + max(ttl_seconds, hold_seconds)``, which no desktop
+outlives. A server that exits while one of its desktops is awaited keeps it: the guest's clock is
+moved to the deadline and marked with the working time it had left, and the next server for the
+workspace adopts it at startup and gives that time back. The run that parked comes back to the
+desktop it left.
 """
 
 from __future__ import annotations
@@ -19,6 +27,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -26,6 +35,7 @@ import time
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ._backend import LABEL, DesktopBackend, RunningDesktop
@@ -38,9 +48,16 @@ _logger = logging.getLogger(__name__)
 
 L_WORKSPACE = f"{LABEL}.workspace"
 L_OWNER = f"{LABEL}.owner"
+#: Before holds: the end of the ttl. Read only for desktops started by an older server.
 L_EXPIRES = f"{LABEL}.expires"
+#: The hard end, ``created + max_lifetime``: no desktop outlives it, held or not, so another
+#: process may remove a desktop past it without asking anyone.
+L_DEADLINE = f"{LABEL}.deadline"
+L_CREATED = f"{LABEL}.created"
 L_PROFILE = f"{LABEL}.profile"
 REAP_EVERY_S = 15.0
+#: A held desktop always has at least this long left, so it can't end between two reaper passes.
+HOLD_MARGIN_S = 4 * REAP_EVERY_S
 
 
 class DesktopError(RuntimeError):
@@ -53,7 +70,38 @@ class Desktop:
     profile: DesktopProfile
     created: float
     expires: float
+    deadline: float = 0.0
+    #: Taken over from a server that exited: its egress proxy isn't in this process's exit stack.
+    adopted: bool = False
+    #: When the last reaper pass found a person deciding about it; None when nobody was.
+    held_since: float | None = None
     _egress: AsyncExitStack = field(default_factory=AsyncExitStack, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.deadline:
+            self.deadline = self.created + self.profile.max_lifetime
+
+
+_DESKTOP_ID = re.compile(r'"desktop_id":\s*"(desk-[0-9a-f]+)"')
+
+
+def awaited_desktops(workspace_root: Path) -> set[str]:
+    """Desktops a pending review item is about: a ``desktop_*`` call waiting for a person.
+
+    The inbox is the record of what's awaited, and the server already knows the workspace, so the
+    runtime doesn't have to tell the server anything. The arguments are stored as JSON that may be
+    cut short; the id comes first (keys are sorted), so a pattern finds it either way.
+    """
+    from swarmkit_runtime.review import FileReviewQueue  # noqa: PLC0415
+
+    found: set[str] = set()
+    for item in FileReviewQueue(workspace_root).list_pending():
+        if not str(item.output.get("tool", "")).startswith("desktop_"):
+            continue
+        match = _DESKTOP_ID.search(str(item.output.get("arguments", "")))
+        if match:
+            found.add(match.group(1))
+    return found
 
 
 def _workspace_key(config: DesktopsConfig) -> str:
@@ -90,10 +138,12 @@ class DesktopManager:
         backend: DesktopBackend,
         *,
         clock: Callable[[], float] = time.time,
+        awaited: Callable[[], set[str]] | None = None,
     ) -> None:
         self.config = config
         self.backend = backend
         self._clock = clock
+        self._awaited = awaited or (lambda: awaited_desktops(config.workspace_root))
         self._owner = _this_owner()
         self._workspace = _workspace_key(config)
         self._desktops: dict[str, Desktop] = {}
@@ -122,7 +172,8 @@ class DesktopManager:
                 LABEL: desktop_id,
                 L_WORKSPACE: self._workspace,
                 L_OWNER: self._owner,
-                L_EXPIRES: str(int(desktop.expires)),
+                L_CREATED: str(int(now)),
+                L_DEADLINE: str(int(desktop.deadline)),
                 L_PROFILE: profile.id,
             }
             try:
@@ -137,6 +188,7 @@ class DesktopManager:
                     labels=labels,
                     network_args=wiring.network_args,
                     env=wiring.env,
+                    expires=int(desktop.expires),
                 )
             except Exception as exc:
                 # Whatever failed (the image build, the egress proxy, the start), nothing half-made
@@ -161,7 +213,9 @@ class DesktopManager:
             profile.network,
             profile.allow,
             desktop_id,
-            ttl_seconds=profile.ttl_seconds,
+            # The proxy's own backstop is the desktop's deadline, not its ttl: a held desktop
+            # keeps its network. Destroying the desktop removes the proxy with it.
+            ttl_seconds=profile.max_lifetime,
         )
 
     def get(self, desktop_id: str) -> Desktop:
@@ -171,6 +225,7 @@ class DesktopManager:
             raise DesktopError(f"no desktop {desktop_id!r} here; this server's desktops: {mine}")
         if self._clock() >= desktop.expires:
             raise DesktopError(f"desktop {desktop_id} reached its time limit and is being removed")
+        self.ensure_reaper()  # an adopted desktop's first call: the startup sweep had no loop
         return desktop
 
     def owned(self) -> list[Desktop]:
@@ -180,13 +235,38 @@ class DesktopManager:
         desktop = self._desktops.pop(desktop_id, None)
         if desktop is None:
             raise DesktopError(f"no desktop {desktop_id!r} here")
+        if desktop.adopted:
+            await self._remove_foreign(RunningDesktop(desktop_id, {}))
+            return
         await self.backend.remove(desktop_id)
         await desktop._egress.aclose()
+
+    # ---- holds -----------------------------------------------------------------------------
+
+    async def hold(self) -> list[str]:
+        """Pause the clock of every desktop a person is deciding about (one reaper pass)."""
+        now = self._clock()
+        awaited = self._awaited()
+        held: list[str] = []
+        for desktop in list(self._desktops.values()):
+            if desktop.id not in awaited or now >= desktop.expires:
+                desktop.held_since = None
+                continue
+            # Only time a person was actually deciding counts: from the pass that first saw it.
+            waited = 0.0 if desktop.held_since is None else max(0.0, now - desktop.held_since)
+            desktop.held_since = now
+            target = min(desktop.deadline, max(desktop.expires + waited, now + HOLD_MARGIN_S))
+            if target > desktop.expires:
+                await self.backend.set_clock(desktop.id, int(target))
+                desktop.expires = target
+                held.append(desktop.id)
+        return held
 
     # ---- the three backstops ---------------------------------------------------------------
 
     async def reap(self) -> list[str]:
         """Remove every desktop of this workspace past its time limit, whoever owns it."""
+        await self.hold()
         now = self._clock()
         gone: list[str] = []
         for desktop in list(self._desktops.values()):
@@ -200,14 +280,38 @@ class DesktopManager:
         return gone
 
     async def sweep(self) -> list[str]:
-        """At startup: remove this workspace's desktops whose owner process is gone or expired."""
+        """At startup: remove this workspace's desktops whose owner process is gone or expired,
+        except one kept for a parked run, which this server adopts (see :meth:`adopted`)."""
         now = self._clock()
         gone: list[str] = []
         for found in await self.backend.running({L_WORKSPACE: self._workspace}):
-            if _expired(found, now) or _owner_gone(found.labels.get(L_OWNER, "")):
+            if _expired(found, now) or (
+                _owner_gone(found.labels.get(L_OWNER, "")) and not await self._adopt(found, now)
+            ):
                 await self._remove_foreign(found)
                 gone.append(found.name)
         return gone
+
+    def adopted(self) -> list[str]:
+        return [d.id for d in self.owned() if d.adopted]
+
+    async def _adopt(self, found: RunningDesktop, now: float) -> bool:
+        """Take over a desktop an exited server kept for a parked run; False if it wasn't kept."""
+        profile = self.config.profiles.get(found.labels.get(L_PROFILE, ""))
+        created = found.labels.get(L_CREATED, "")
+        deadline = found.labels.get(L_DEADLINE, "")
+        if profile is None or not created.isdigit() or not deadline.isdigit():
+            return False
+        clock = await self.backend.guest_clock(found.name)
+        if clock.held_remaining is None or clock.expires is None or now >= clock.expires:
+            return False
+        expires = min(float(deadline), now + max(clock.held_remaining, HOLD_MARGIN_S))
+        await self.backend.set_clock(found.name, int(expires))  # kept no longer: clear the mark
+        self._desktops[found.name] = Desktop(
+            found.name, profile, float(created), expires, float(deadline), adopted=True
+        )
+        _logger.info("adopted desktop %s, kept for a parked run", found.name)
+        return True
 
     async def _remove_foreign(self, found: RunningDesktop) -> None:
         await self.backend.remove(found.name)
@@ -222,7 +326,19 @@ class DesktopManager:
             )
 
     def shutdown_now(self) -> None:
-        """Synchronously remove every desktop this process owns, with its egress proxy."""
+        """Synchronously remove every desktop this process owns, with its egress proxy, except
+        those a person is deciding about: those are kept for the parked run, until their deadline
+        at the latest, for the next server to adopt."""
+        try:
+            awaited = self._awaited()
+        except Exception:  # an unreadable inbox mustn't keep anything alive
+            awaited = set()
+        now = self._clock()
+        for desktop_id in [d for d in self._desktops if d in awaited]:
+            desktop = self._desktops.pop(desktop_id)
+            remaining = max(0, int(desktop.expires - now))
+            self.backend.set_clock_now(desktop_id, int(desktop.deadline), remaining)
+            _logger.info("kept desktop %s for a parked run (%d s left)", desktop_id, remaining)
         ids = list(self._desktops)
         if not ids:
             return
@@ -239,8 +355,13 @@ class DesktopManager:
         self._desktops.clear()
 
     def ensure_reaper(self) -> None:
-        if self._reaper is None or self._reaper.done():
-            self._reaper = asyncio.get_running_loop().create_task(self._reap_forever())
+        if self._reaper is not None and not self._reaper.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop yet (startup); the next call from inside the server starts it
+        self._reaper = loop.create_task(self._reap_forever())
 
     async def _reap_forever(self) -> None:
         while True:
@@ -253,5 +374,6 @@ class DesktopManager:
 
 
 def _expired(found: RunningDesktop, now: float) -> bool:
-    raw = found.labels.get(L_EXPIRES, "")
+    """Past the hard deadline (or, for a desktop from before holds, its ttl)."""
+    raw = found.labels.get(L_DEADLINE) or found.labels.get(L_EXPIRES, "")
     return raw.isdigit() and now >= int(raw)

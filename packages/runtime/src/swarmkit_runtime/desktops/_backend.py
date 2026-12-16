@@ -46,6 +46,36 @@ class RunningDesktop:
     labels: Mapping[str, str]
 
 
+#: In the guest: when the session ends (epoch seconds), re-read by the session script.
+EXPIRES_FILE = "/tmp/desktop.expires"
+#: In the guest, only while a server that exited is keeping the desktop for a parked run: the
+#: working seconds it had left, so the server that adopts it can give them back.
+HELD_FILE = "/tmp/desktop.held"
+
+
+@dataclass(frozen=True)
+class GuestClock:
+    """What the guest says about its own time: when it ends, and whether it's being kept."""
+
+    expires: int | None
+    held_remaining: int | None
+
+
+def _clock_script(expires: int, held_remaining: int | None) -> list[str]:
+    # Integers only, passed as arguments to a fixed script: nothing from outside is interpolated.
+    held = "" if held_remaining is None else str(int(held_remaining))
+    return [
+        "sh",
+        "-c",
+        'printf %s "$1" > "$3"; if [ -n "$2" ]; then printf %s "$2" > "$4"; else rm -f "$4"; fi',
+        "clock",
+        str(int(expires)),
+        held,
+        EXPIRES_FILE,
+        HELD_FILE,
+    ]
+
+
 class DesktopBackend(Protocol):
     """What the manager needs from a backend. The container backend is the only one in v1."""
 
@@ -62,7 +92,18 @@ class DesktopBackend(Protocol):
         labels: Mapping[str, str],
         network_args: Sequence[str],
         env: Mapping[str, str],
+        expires: int,
     ) -> None: ...
+
+    async def set_clock(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        """Move the guest's end; ``held_remaining`` marks it kept for a parked run, None clears."""
+        ...
+
+    def set_clock_now(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        """:meth:`set_clock` synchronously, for process exit."""
+        ...
+
+    async def guest_clock(self, name: str) -> GuestClock: ...
 
     async def screenshot(self, name: str) -> bytes: ...
 
@@ -166,9 +207,11 @@ class ContainerBackend:
         labels: Mapping[str, str],
         network_args: Sequence[str],
         env: Mapping[str, str],
+        expires: int,
     ) -> None:
-        # --rm, and DESKTOP_TTL_SECONDS ends the guest's session script: the desktop stops and is
-        # removed at its time limit with no SwarmKit process alive (#1159). The reaper and the
+        # --rm, and DESKTOP_EXPIRES ends the guest's session script: the desktop stops and is
+        # removed at its time limit with no SwarmKit process alive (#1159). The guest re-reads it
+        # from a file, so a hold can move it (resumable-approvals.md §4). The reaper and the
         # startup sweep remain as backstops.
         args = ["create", "--rm", "--name", name, "--hostname", "desktop"]
         for key, value in labels.items():
@@ -180,7 +223,7 @@ class ContainerBackend:
             "--memory", f"{profile.memory_mb}m",
             "--cpus", str(profile.cpus),
             "-e", f"DESKTOP_SCREEN={profile.width}x{profile.height}",
-            "-e", f"DESKTOP_TTL_SECONDS={profile.ttl_seconds}",
+            "-e", f"DESKTOP_EXPIRES={int(expires)}",
         ]  # fmt: skip
         for key, value in env.items():
             args += ["-e", f"{key}={value}"]
@@ -219,6 +262,30 @@ class ContainerBackend:
 
     async def screenshot(self, name: str) -> bytes:
         return await self._ok("exec", name, "import", "-window", "root", "png:-")
+
+    async def set_clock(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        await self._ok("exec", name, *_clock_script(expires, held_remaining))
+
+    def set_clock_now(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        subprocess.run(
+            [self.runtime, "exec", name, *_clock_script(expires, held_remaining)],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+
+    async def guest_clock(self, name: str) -> GuestClock:
+        code, out, _err = await _run(
+            self.runtime, "exec", name, "sh", "-c",
+            f"cat {EXPIRES_FILE} 2>/dev/null; echo; cat {HELD_FILE} 2>/dev/null; echo",
+        )  # fmt: skip
+        if code != 0:
+            return GuestClock(None, None)
+        lines = [*out.decode().splitlines(), "", ""]
+        expires, held = lines[0].strip(), lines[1].strip()
+        return GuestClock(
+            int(expires) if expires.isdigit() else None, int(held) if held.isdigit() else None
+        )
 
     async def xdotool(self, name: str, *args: str) -> None:
         await self._ok("exec", name, "xdotool", *args)

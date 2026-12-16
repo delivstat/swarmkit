@@ -5,9 +5,13 @@
 # waits for. DESKTOP_SCREEN is WIDTHxHEIGHT.
 #
 # The script is the container's main process, so when it ends the container stops, and it was
-# created with --rm, so it is also removed. It ends at DESKTOP_TTL_SECONDS: the desktop keeps its own
-# time limit and needs no SwarmKit process alive to do it (#1159).
+# created with --rm, so it is also removed. It ends at the time (epoch seconds) in
+# /tmp/desktop.expires, which it re-reads every two seconds: the desktop keeps its own time limit
+# with no SwarmKit process alive (#1159), and the desktop server can extend it while a person is
+# deciding about one of its calls (resumable-approvals.md §4). DESKTOP_EXPIRES is the first value.
 set -u
+EXPIRES_FILE=/tmp/desktop.expires
+echo "${DESKTOP_EXPIRES:-$(( $(date +%s) + 1800 ))}" > "$EXPIRES_FILE"
 Xvfb :1 -screen 0 "${DESKTOP_SCREEN:-1280x800}x24" -nolisten tcp &
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 eval "$(dbus-launch --sh-syntax)"
@@ -16,5 +20,11 @@ echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" > /tmp/session.env
 openbox >/dev/null 2>&1 &
 sleep 0.5
 echo ready
-sleep "${DESKTOP_TTL_SECONDS:-1800}"
+while :; do
+  expires=$(cat "$EXPIRES_FILE" 2>/dev/null)
+  # A missing or garbled file ends the desktop: failing closed beats running for ever.
+  case "$expires" in ''|*[!0-9]*) break ;; esac
+  [ "$(date +%s)" -ge "$expires" ] && break
+  sleep 2
+done
 echo "time limit reached"

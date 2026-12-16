@@ -115,6 +115,10 @@ demo-strict-approval:
 demo-resumable-approvals:
     uv run python packages/runtime/demos/resumable_approvals.py
 
+# A desktop waits for a person without using up its time, and outlives its server (#1165). Docker.
+demo-desktop-hold:
+    uv run python packages/runtime/demos/desktop_hold.py
+
 # Demo: disposable desktops over MCP: create, click, type, save, screenshot, destroy (needs docker).
 demo-desktop:
     uv run python packages/runtime/demos/desktop_server.py

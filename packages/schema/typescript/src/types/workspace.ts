@@ -394,10 +394,18 @@ export interface Image {
 }
 
 export interface ProfileLimits {
-    cpus?:      number;
-    memory_mb?: number;
+    cpus?: number;
     /**
-     * The desktop is destroyed this long after it was created, whatever the agent does.
+     * The longest a desktop may live, counted from its creation, while calls to it wait for a
+     * person's approval: waiting pauses its ttl_seconds clock, never past this. See
+     * design/details/resumable-approvals.md §4.
+     */
+    hold_seconds?: number;
+    memory_mb?:    number;
+    /**
+     * The desktop's working time: it is destroyed this long after it was created, whatever the
+     * agent does. Time spent waiting for a person to answer one of its calls doesn't count (see
+     * hold_seconds).
      */
     ttl_seconds?: number;
 }

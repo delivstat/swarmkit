@@ -44,7 +44,7 @@ desktops:
       start:
         - [mousepad, /home/user/notes.txt]   # an argv, never a shell
       screen: { width: 1024, height: 700 }
-      limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800 }
+      limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800, hold_seconds: 7200 }
       network: deny                 # or allowlist, with allow: [host, …]
       files:
         - { from: fixtures/notes.txt, to: /home/user/notes.txt }   # copied in, never mounted
@@ -97,6 +97,15 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
   server exits, or when its `ttl_seconds` passes. The desktop keeps that limit itself: its
   container stops and removes itself at the limit, along with an allowlisted desktop's proxy, even
   if the server was killed and nothing else is running.
+- **Waiting for a person doesn't use up its time.** While a call to a desktop waits in the review
+  inbox (a `strict` tool, see [approvals that wait](../reference/workspace.md#approvals-that-wait)),
+  its `ttl_seconds` clock is paused, so the agent comes back to the desktop it left with the working
+  time it had. Never past `hold_seconds` from creation (default 7200, at most 86400): that is the
+  hard deadline no desktop outlives, held or not.
+- **A parked run keeps its desktop.** If the run parks and its server exits (a CLI run), a desktop
+  someone is deciding about isn't removed: it stays up, until its deadline at most, and the next
+  desktop server for the workspace (the resumed run's) adopts it with its remaining working time.
+  Every other desktop is removed at exit, as before.
 
 A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
 content. A VM backend for that is planned.
@@ -107,6 +116,8 @@ These come in later slices of the design:
 
 - **Ending with the run.** In `swarmkit serve` a desktop lives until it is destroyed, its time limit
   passes or the server exits, not when the run that created it ends. Keep `ttl_seconds` short.
+- **What a rejection does to the desktop** (`on_reject: keep | destroy | stop` in a profile). Today
+  a rejected call leaves the desktop as it was, which is `keep`.
 - **Approval gates per action.** Today a person can approve every call to the server: set
   `permission: strict` on it, or `permission_overrides: {desktop_type: strict}` for chosen tools,
   and each call waits in the review inbox with its arguments. Per-profile gates (`approve:` in a
