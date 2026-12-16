@@ -293,6 +293,10 @@ export const api = {
 		post<ReviewGate>(`/review/${id}/approve`, { comment }),
 	reviewReject: (id: string, comment = "") =>
 		post<ReviewGate>(`/review/${id}/reject`, { comment }),
+	/** Not this call, but something like it: the agent is told what to change and its next call is
+	 * reviewed again. The comment is required (the server answers 422 without one). */
+	reviewRequestChanges: (id: string, comment: string) =>
+		post<ReviewGate>(`/review/${id}/request-changes`, { comment }),
 	reviewAnswer: (id: string, answer: string, comment = "") =>
 		post<ReviewGate>(`/review/${id}/answer`, { answer, comment }),
 	/** Resolve a multi-party role-task. Deliberately takes no identity: the resolver is the

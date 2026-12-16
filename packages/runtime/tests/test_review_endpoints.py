@@ -106,3 +106,34 @@ def test_request_changes_needs_a_comment_and_records_it(client: TestClient) -> N
     assert resp.json()["status"] == "changes-requested"
     again = client.post("/review/approval-1/request-changes", json={"comment": "x"})
     assert again.status_code == 409
+
+
+def test_a_strict_tool_call_is_its_own_kind_with_what_would_run(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """#1168: it used to serialize as `other`, which the portal renders with nothing to act on."""
+    FileReviewQueue(tmp_path / "ws").submit(
+        ReviewItem(
+            id="mcp-abc",
+            topology_id="t",
+            agent_id="writer",
+            skill_id="mcp:notes/append_note",
+            output={
+                "provider": "mcp",
+                "server": "notes",
+                "tool": "append_note",
+                "arguments": '{"text": "hi"}',
+                "run_id": "run-1",
+            },
+            verdict={},
+            reason="agent 'writer' wants to call notes/append_note (permission: strict)",
+            timestamp=datetime.now(tz=UTC),
+        )
+    )
+    item = client.get("/review/mcp-abc").json()
+    assert item["kind"] == "tool_call"
+    assert (item["provider"], item["server"], item["tool"]) == ("mcp", "notes", "append_note")
+    assert item["arguments"] == '{"text": "hi"}'
+    assert item["run_id"] == "run-1"
+    # The harness kinds are unchanged.
+    assert client.get("/review/approval-1").json()["kind"] == "permission"
