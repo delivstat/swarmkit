@@ -57,6 +57,11 @@ What the agent is told, in the runtime's own words:
 | `swarmkit review request-changes <id> -m …` | doesn't run | what to change; a new call is reviewed again. The comment is required |
 | nobody, or the item is gone | doesn't run | that the request expired |
 
+In the portal, **Gates** shows each waiting call with what would run, and the same three answers.
+**Request changes** stays disabled until the comment says what to change:
+
+![A strict call waiting on the Gates page, with its arguments and Approve, Request changes and Reject](img/portal-gates-tool-call-comment.png)
+
 A run that can't park (no checkpointer, or a call from an MCP front door or the harness gateway,
 where there's no agent turn to save) waits inline and is then denied.
 

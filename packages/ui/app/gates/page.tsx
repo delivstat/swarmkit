@@ -25,6 +25,23 @@ export function runOf(gate: { gate_id: string; run_id?: string }): string {
 	return i === -1 ? gate.gate_id : gate.gate_id.slice(0, i);
 }
 
+/** A tool call's arguments, laid out for reading. The inbox stores them as JSON cut to a readable
+ * length, so a cut value isn't valid JSON any more: that is shown exactly as stored, never dropped. */
+export function prettyArguments(raw: string): string {
+	if (!raw) return "{}";
+	try {
+		return JSON.stringify(JSON.parse(raw), null, 2);
+	} catch {
+		return raw;
+	}
+}
+
+const PROVIDER_LABEL: Record<string, string> = {
+	mcp: "MCP server",
+	command: "command pack",
+	agent: "agent",
+};
+
 /** Pending human decisions — §6.2 permission approvals, §6.3 input requests, and multi-party
  * approval role-tasks. Same review queue + HTTP API the CLI (`swarmkit review`) and fleet UI use,
  * so a gate resolves identically whichever surface an operator picks.
@@ -56,8 +73,9 @@ export default function GatesPage() {
 			<h2 className="mb-4 text-xl font-bold">Gates</h2>
 			<p className="mb-4 text-sm text-muted-foreground">
 				Runs paused for a human decision — permission approvals, input
-				questions, and multi-party approval role-tasks. Resolving here is the
-				same action as <code>swarmkit review</code>.
+				questions, calls to <code>strict</code> tools, and multi-party approval
+				role-tasks. Resolving here is the same action as{" "}
+				<code>swarmkit review</code>.
 			</p>
 
 			{loading && <p className="text-sm text-muted-foreground">Loading…</p>}
@@ -144,6 +162,77 @@ function GateCard({
 					    flattened to a boolean. */}
 					<p className="mt-1 text-[11px] text-muted-foreground">
 						A comment is relayed to the agent when it resumes.
+					</p>
+				</>
+			)}
+
+			{gate.kind === "tool_call" && (
+				<>
+					<p className="mt-2 text-sm">
+						Wants to call{" "}
+						<code className="font-mono">
+							{gate.server}/{gate.tool}
+						</code>{" "}
+						<span className="text-xs text-muted-foreground">
+							({PROVIDER_LABEL[gate.provider] ?? gate.provider}, permission:
+							strict)
+						</span>
+					</p>
+					<pre className="mt-2 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-xs">
+						{prettyArguments(gate.arguments)}
+					</pre>
+					<Input
+						value={comment}
+						onChange={(e) => setComment(e.target.value)}
+						placeholder="Comment. Required to request changes; the agent reads it."
+						className="mt-3"
+					/>
+					<div className="mt-2 flex gap-2">
+						<Button
+							type="button"
+							size="sm"
+							disabled={busy}
+							onClick={() =>
+								act(() => api.reviewApprove(gate.id, comment.trim()), gate.id)
+							}
+						>
+							Approve
+						</Button>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={busy || !comment.trim()}
+							title={
+								comment.trim()
+									? undefined
+									: "Say what to change in the comment first"
+							}
+							onClick={() =>
+								act(
+									() => api.reviewRequestChanges(gate.id, comment.trim()),
+									gate.id,
+								)
+							}
+						>
+							Request changes
+						</Button>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							className="border-destructive text-destructive hover:bg-destructive/10"
+							onClick={() =>
+								act(() => api.reviewReject(gate.id, comment.trim()), gate.id)
+							}
+						>
+							Reject
+						</Button>
+					</div>
+					<p className="mt-1 text-[11px] text-muted-foreground">
+						Approve runs the call; the other two don't, and the agent is told
+						why. If the run parked waiting, answering resumes it at this call.
 					</p>
 				</>
 			)}

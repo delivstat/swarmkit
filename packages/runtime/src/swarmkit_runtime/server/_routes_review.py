@@ -63,11 +63,23 @@ _OUTCOME_TO_STATUS: dict[str, Literal["approved", "rejected", "changes-requested
     "changes-requested": "changes-requested",
 }
 
+#: The providers whose `strict` calls open a review item (mcp/_approvals.py `ToolCallRequest`).
+_TOOL_PROVIDERS = frozenset({"mcp", "command", "agent"})
+
 _KINDS = {
     "harness-approval": "permission",
     "harness-input": "input",
     "multi-party-approval": "role_task",
 }
+
+
+def _kind(item: ReviewItem) -> str:
+    """A `strict` tool call's item is keyed by its provider, not its skill id (which names the
+    server and tool, so there's no fixed set to map): without this it rendered as `other`, with
+    nothing a reviewer could act on (#1168)."""
+    if item.output.get("provider") in _TOOL_PROVIDERS:
+        return "tool_call"
+    return _KINDS.get(item.skill_id, "other")
 
 
 def _item_to_dict(item: ReviewItem) -> dict[str, Any]:
@@ -81,7 +93,7 @@ def _item_to_dict(item: ReviewItem) -> dict[str, Any]:
     """
     return {
         "id": item.id,
-        "kind": _KINDS.get(item.skill_id, "other"),
+        "kind": _kind(item),
         "agent_id": item.agent_id,
         "topology_id": item.topology_id,
         "skill_id": item.skill_id,
@@ -92,6 +104,12 @@ def _item_to_dict(item: ReviewItem) -> dict[str, Any]:
         "question": item.output.get("question", ""),
         "options": item.output.get("options", []),
         "free_text_allowed": item.output.get("free_text_allowed", True),
+        # A `strict` tool call (kind `tool_call`): what would run, so the reviewer sees it before
+        # deciding. `arguments` is the JSON the inbox stored, already cut to a readable length.
+        "provider": item.output.get("provider", ""),
+        "server": item.output.get("server", ""),
+        "tool": item.output.get("tool", ""),
+        "arguments": item.output.get("arguments", ""),
         # Multi-party role-task fields. `resolved_by` mirrors `answer` under a name that says what
         # it holds for this kind — the identity that cast the resolution, empty while pending.
         "gate_id": item.output.get("gate_id", ""),
@@ -340,9 +358,6 @@ async def _resume_parked_job(resume: Any, run_id: str) -> None:
         await resume(run_id)
     except Exception:
         logger.warning("gate for run %r resolved but the run did not resume", run_id, exc_info=True)
-
-
-_TOOL_PROVIDERS = frozenset({"mcp", "command", "agent"})
 
 
 async def _resume_after_tool_answer(request: Request, item: ReviewItem) -> None:

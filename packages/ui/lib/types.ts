@@ -590,14 +590,20 @@ export interface SagaNodeArtifact {
 /** A pending harness gate (GET /review) — a §6.2 permission or §6.3 input request awaiting a human. */
 export interface ReviewGate {
 	id: string;
-	kind: "permission" | "input" | "role_task" | "other";
+	kind: "permission" | "input" | "role_task" | "tool_call" | "other";
 	agent_id: string;
 	topology_id: string;
 	skill_id: string;
 	reason: string;
-	status: "pending" | "approved" | "rejected";
+	status: "pending" | "approved" | "rejected" | "changes-requested";
 	answer: string;
 	capability: string;
+	/** A `strict` tool call (kind `tool_call`): which provider (`mcp`, `command`, `agent`), the
+	 * server/pack/target and tool, and the arguments as stored (JSON, possibly cut short). */
+	provider: string;
+	server: string;
+	tool: string;
+	arguments: string;
 	question: string;
 	options: string[];
 	free_text_allowed: boolean;
