@@ -127,9 +127,9 @@ class MockGovernanceProvider(GovernanceProvider):
                     tier=1,
                 )
 
-        # `approval: pending` means the caller asks a person next (the MCP path, #1157), so the
-        # policy only decides whether the call may be asked about. A caller that opens no approval
-        # (command packs, agent skills, for now) still gets the old denial.
+        # `approval: pending` means the caller asks a person next (the MCP, command and agent paths,
+        # #1157), so the policy only decides whether the call may be asked about. A caller that
+        # opens no approval still gets the old denial: `strict` fails closed.
         if tier == "strict" and context.get("approval") != "pending":
             return PolicyDecision(
                 allowed=False,

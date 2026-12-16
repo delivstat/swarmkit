@@ -32,6 +32,7 @@ from swarmkit_runtime.agent_skill._executor import _ANSWERS, _CARD_CACHE
 from swarmkit_runtime.agent_skill._tool import agent_tool_schema
 from swarmkit_runtime.governance._mock import MockGovernanceProvider
 from swarmkit_runtime.langgraph_compiler._skill_executor import execute_skill, is_refusal
+from swarmkit_runtime.mcp._approvals import ApprovalOutcome, ToolCallRequest
 from swarmkit_runtime.model_providers import MockModelProvider
 from swarmkit_runtime.review import FileReviewQueue
 
@@ -207,6 +208,68 @@ async def test_cautious_goes_through_evaluate_action_with_the_mcp_vocabulary() -
     calls = [c for c in getattr(gov, "evaluated", []) if c.get("action", "").startswith("agent:")]
     if calls:  # the mock records actions when it can
         assert calls[-1]["context"]["provider"] == "agent"
+
+
+class _Approver:
+    def __init__(self, granted: bool, reason: str = "") -> None:
+        self.granted, self.reason = granted, reason
+        self.seen: list[ToolCallRequest] = []
+
+    async def request(self, call: ToolCallRequest, governance: object) -> ApprovalOutcome:
+        self.seen.append(call)
+        return ApprovalOutcome(self.granted, "operator", self.reason)
+
+
+@pytest.mark.asyncio
+async def test_strict_waits_for_a_person() -> None:
+    """#1157: `strict` on an agent skill asks a person, under the default provider too."""
+    spec = parse_agent_spec({"type": "agent", "topology": "t", "permission": "strict"})
+    person = _Approver(True, "approved by ops")
+    allowed, reason = await check_agent_permission(
+        spec, MockGovernanceProvider(), agent_id="a", skill_id="s",
+        arguments={"input": "draft it"}, approvals=person,
+    )  # fmt: skip
+    assert allowed and reason == "approved by ops"
+    (call,) = person.seen
+    assert (call.provider, call.server_id, call.tool_name) == ("agent", "topology", "t")
+    assert call.arguments == {"input": "draft it"}
+
+    allowed, reason = await check_agent_permission(
+        spec, MockGovernanceProvider(), agent_id="a", skill_id="s",
+        approvals=_Approver(False, "rejected: not today"),
+    )  # fmt: skip
+    assert not allowed and reason == "rejected: not today"
+
+    allowed, reason = await check_agent_permission(
+        spec, MockGovernanceProvider(), agent_id="a", skill_id="s"
+    )
+    assert not allowed and "is strict" in reason
+
+
+@pytest.mark.asyncio
+async def test_strict_asks_through_the_runs_review_inbox(tmp_path: Path) -> None:
+    """Wiring: the call reaches the run context's review queue, and an approval releases it."""
+    queue = FileReviewQueue(tmp_path)
+    spec_raw = {"type": "agent", "topology": "t", "permission": "strict"}
+    skill = type("S", (), {"id": "ask-t", "raw": type("R", (), {"implementation": spec_raw,
+                                                                "iam": None})()})()  # fmt: skip
+
+    async def approve_when_asked() -> None:
+        while not (pending := queue.list_pending()):
+            await asyncio.sleep(0.05)
+        assert pending[0].output["provider"] == "agent"
+        queue.resolve(pending[0].id, "rejected", "not now")
+
+    answer = asyncio.create_task(approve_when_asked())
+    out = await execute_agent_skill(
+        skill,
+        input_text="go",
+        governance=MockGovernanceProvider(),
+        agent_id="a",
+        context=AgentSkillContext(review_queue=queue),
+    )
+    await asyncio.wait_for(answer, 5)  # an item that never arrives fails, not hangs
+    assert is_refusal(out) and "not now" in out
 
 
 # ---- local form --------------------------------------------------------------------------------

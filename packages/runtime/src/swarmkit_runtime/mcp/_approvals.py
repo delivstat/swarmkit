@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from swarmkit_runtime._run_scope import current_run_id, current_topology
 from swarmkit_runtime.governance import AuditEvent
 from swarmkit_runtime.review import ReviewItem
+from swarmkit_runtime.telemetry import record_governance_decision
 
 if TYPE_CHECKING:
     from swarmkit_runtime.governance import GovernanceProvider
@@ -34,11 +35,17 @@ _MAX_ARGUMENT_CHARS = 2000
 
 @dataclass(frozen=True)
 class ToolCallRequest:
-    """One MCP call waiting for a person."""
+    """One call waiting for a person: an MCP tool, a pack's command, or another agent.
+
+    ``server_id``/``tool_name`` are the container and member the policy context already uses: an
+    MCP server and tool, a command pack and command, or ``topology``/``card`` and the agent.
+    """
 
     agent_id: str
     server_id: str
     tool_name: str
+    #: "mcp", "command" or "agent": names the audit events (``<provider>.approval_requested``).
+    provider: str = "mcp"
     skill_id: str = ""
     run_id: str | None = None
     arguments: Mapping[str, Any] | None = None
@@ -56,6 +63,32 @@ class ToolApprovals(Protocol):
     async def request(
         self, call: ToolCallRequest, governance: GovernanceProvider | None
     ) -> ApprovalOutcome: ...
+
+
+_WHAT = {"mcp": "server", "command": "command pack", "agent": "agent skill target"}
+
+
+async def ask_a_person(
+    approvals: ToolApprovals | None,
+    governance: GovernanceProvider | None,
+    call: ToolCallRequest,
+    *,
+    scope: str,
+) -> tuple[bool, str]:
+    """`strict`: a person approves this one call, or it doesn't run. No approver is a denial.
+
+    Shared by the MCP, command and agent paths, each after its own policy check allowed the call.
+    """
+    if approvals is None:
+        record_governance_decision(decision="deny", scope=scope)
+        what = _WHAT.get(call.provider, call.provider)
+        return False, (
+            f"{what} '{call.server_id}' is strict: each call needs a person's approval, and this "
+            "runtime has no approval inbox to ask through, so the call was not run"
+        )
+    outcome = await approvals.request(call, governance)
+    record_governance_decision(decision="allow" if outcome.granted else "deny", scope=scope)
+    return outcome.granted, outcome.reason
 
 
 def _shown(arguments: Mapping[str, Any] | None) -> str:
@@ -92,11 +125,12 @@ class InboxToolApprovals:
         target = f"{call.server_id}/{call.tool_name}"
         shown = _shown(call.arguments)
         item = ReviewItem(
-            id=f"mcp-{uuid.uuid4().hex[:12]}",
+            id=f"{call.provider}-{uuid.uuid4().hex[:12]}",
             topology_id=current_topology() or "",
             agent_id=call.agent_id,
-            skill_id=call.skill_id or f"mcp:{target}",
+            skill_id=call.skill_id or f"{call.provider}:{target}",
             output={
+                "provider": call.provider,
                 "server": call.server_id,
                 "tool": call.tool_name,
                 "arguments": shown,
@@ -108,7 +142,7 @@ class InboxToolApprovals:
         )
         await _audit(
             governance,
-            "mcp.approval_requested",
+            f"{call.provider}.approval_requested",
             call.agent_id,
             {
                 "server": call.server_id,
@@ -150,7 +184,7 @@ class InboxToolApprovals:
     ) -> ApprovalOutcome:
         await _audit(
             governance,
-            "mcp.approval_response",
+            f"{call.provider}.approval_response",
             call.agent_id,
             {
                 "server": call.server_id,

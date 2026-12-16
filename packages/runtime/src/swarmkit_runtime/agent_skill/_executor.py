@@ -17,6 +17,7 @@ from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.executors import ExecInputRequested
 from swarmkit_runtime.governance import AuditEvent, GovernanceProvider
 from swarmkit_runtime.langgraph_compiler._helpers import _progress
+from swarmkit_runtime.mcp._approvals import InboxToolApprovals
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.skills import ResolvedSkill
 
@@ -112,6 +113,8 @@ async def execute_agent_skill(
     except ValueError as exc:
         return f"[skill:{skill.id}] {exc}"
 
+    ctx = context if context is not None else current_agent_context()
+    review_queue = ctx.review_queue if ctx is not None else None
     allowed, reason = await check_agent_permission(
         spec,
         governance,
@@ -119,11 +122,12 @@ async def execute_agent_skill(
         skill_id=skill.id,
         scopes=_scopes(skill),
         requires=requires,
+        arguments=_arguments(input_text),
+        approvals=InboxToolApprovals(review_queue) if review_queue is not None else None,
     )
     if not allowed:
         return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
 
-    ctx = context if context is not None else current_agent_context()
     if ctx is None:
         return (
             f"[skill:{skill.id}] agent skills can only be called from inside a workspace run "

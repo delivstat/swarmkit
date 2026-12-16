@@ -13,10 +13,12 @@ through and stops ``send_query``. A command declares ``effects``, so the tier is
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
 from swarmkit_runtime._run_scope import current_run_id
+from swarmkit_runtime.mcp._approvals import ToolApprovals, ToolCallRequest, ask_a_person
 from swarmkit_runtime.telemetry import record_governance_decision
 
 if TYPE_CHECKING:
@@ -51,7 +53,7 @@ def audit_payload(pack: CommandPackConfig, spec: CommandSpecConfig) -> dict[str,
     }
 
 
-async def check_command_permission(
+async def check_command_permission(  # noqa: PLR0911 — one return per refusal the caller relays
     pack: CommandPackConfig | None,
     spec: CommandSpecConfig | None,
     governance: GovernanceProvider | None,
@@ -63,6 +65,8 @@ async def check_command_permission(
     skill_id: str = "",
     requires: Requires | None = None,
     run_id: str | None = None,
+    arguments: Mapping[str, Any] | None = None,
+    approvals: ToolApprovals | None = None,
 ) -> tuple[bool, str]:
     """Resolve the tier and, for anything but ``open``, run ``evaluate_action``.
 
@@ -96,16 +100,39 @@ async def check_command_permission(
             f"effects: write"
         )
 
-    if permission == "open" or governance is None:
+    if permission == "open":
         return True, ""
 
-    decision = await governance.evaluate_action(
-        agent_id=agent_id,
-        action=action_for(pack_id, command_id),
-        scopes_required=scopes,
-        context={"server_permission": permission, **audit_payload(pack, spec)},
-    )
-    record_governance_decision(
-        decision="allow" if decision.allowed else "deny", scope="command:call"
-    )
-    return decision.allowed, decision.reason
+    reason = ""
+    if governance is not None:
+        context: dict[str, object] = {"server_permission": permission, **audit_payload(pack, spec)}
+        if permission == "strict":
+            context["approval"] = "pending"  # a person is asked next (#1157)
+        decision = await governance.evaluate_action(
+            agent_id=agent_id,
+            action=action_for(pack_id, command_id),
+            scopes_required=scopes,
+            context=context,
+        )
+        record_governance_decision(
+            decision="allow" if decision.allowed else "deny", scope="command:call"
+        )
+        if not decision.allowed:
+            return False, decision.reason
+        reason = decision.reason
+    if permission == "strict":
+        return await ask_a_person(
+            approvals,
+            governance,
+            ToolCallRequest(
+                agent_id=agent_id,
+                server_id=pack_id,
+                tool_name=command_id,
+                provider="command",
+                skill_id=skill_id,
+                run_id=run_id,
+                arguments=arguments,
+            ),
+            scope="command:call",
+        )
+    return True, reason

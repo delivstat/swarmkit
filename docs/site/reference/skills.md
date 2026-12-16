@@ -243,6 +243,10 @@ implementation:
   effects: read                    # read | write | unknown; readonly allows only `read`
 ```
 
+Under `permission: strict`, each call waits in the workspace's review inbox, with its input shown,
+until a person approves or rejects it (`swarmkit review approve|reject <id>`, or the portal), as
+for an MCP server's tools. No answer within 300 s is a denial.
+
 The tool the model sees takes `{input, context?}` and returns the other agent's answer as text.
 
 **Local (`topology:`).** The target runs in-process as a child of the caller's run: its own run id
