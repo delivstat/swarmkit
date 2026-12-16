@@ -6,6 +6,10 @@ The earlier per-series notes ([v1.2](v1.2.md), [v1.1](v1.1.md)) carry hand-writt
 
 <!-- BEGIN GENERATED: tags -->
 
+## December 2026
+
+- **v1.274.2** (2026-12-16) — eval capture, the knowledge block, and tool images that reach every provider
+
 ## November 2026
 
 - **v1.269.4** (2026-11-23) — eval sets on serve and in the portal, a reference check, and four governance fixes
