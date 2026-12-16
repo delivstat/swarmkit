@@ -96,13 +96,22 @@ async def _ensure_proxy_image(runtime: str) -> str:
 
 @asynccontextmanager
 async def egress_for(
-    runtime: str, network: str, allow: Sequence[str], run_id: str
+    runtime: str,
+    network: str,
+    allow: Sequence[str],
+    run_id: str,
+    *,
+    ttl_seconds: int | None = None,
 ) -> AsyncIterator[EgressWiring]:
     """Provision the egress wiring for one harness run and tear it down on exit.
 
     - ``deny`` → ``--network none`` (no provisioning, nothing to clean up).
     - ``allowlist`` → an internal network + a filtered forward proxy; yields the network arg + the
       ``*_PROXY`` env the harness needs. Torn down (proxy container + network + temp conf) on exit.
+
+    ``ttl_seconds`` bounds the proxy without relying on this process: it runs under ``timeout`` and
+    with ``--rm``, so it stops and is removed when the time passes even if the caller was killed
+    (disposable desktops, #1159). Executors don't pass it, and are unchanged.
     """
     if network != "allowlist":
         yield EgressWiring(network_args=("--network", "none"))
@@ -119,10 +128,15 @@ async def egress_for(
         code, _out, err = await _run(runtime, "network", "create", "--internal", net)
         if code != 0:
             raise ExecutorError(f"failed to create egress network {net}: {err.strip()}")
+        bounded = ("--rm",) if ttl_seconds else ()
+        command: tuple[str, ...] = ("tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf")
+        if ttl_seconds:
+            command = ("timeout", str(ttl_seconds), *command)
         code, _out, err = await _run(
             runtime,
             "run",
             "-d",
+            *bounded,
             "--name",
             proxy,
             "--network",
@@ -130,10 +144,7 @@ async def egress_for(
             "-v",
             f"{conf_dir}:/etc/tinyproxy:ro",
             image,
-            "tinyproxy",
-            "-d",
-            "-c",
-            "/etc/tinyproxy/tinyproxy.conf",
+            *command,
         )
         if code != 0:
             raise ExecutorError(f"failed to start egress proxy {proxy}: {err.strip()}")

@@ -167,7 +167,10 @@ class ContainerBackend:
         network_args: Sequence[str],
         env: Mapping[str, str],
     ) -> None:
-        args = ["create", "--name", name, "--hostname", "desktop"]
+        # --rm, and DESKTOP_TTL_SECONDS ends the guest's session script: the desktop stops and is
+        # removed at its time limit with no SwarmKit process alive (#1159). The reaper and the
+        # startup sweep remain as backstops.
+        args = ["create", "--rm", "--name", name, "--hostname", "desktop"]
         for key, value in labels.items():
             args += ["--label", f"{key}={value}"]
         args += [
@@ -177,6 +180,7 @@ class ContainerBackend:
             "--memory", f"{profile.memory_mb}m",
             "--cpus", str(profile.cpus),
             "-e", f"DESKTOP_SCREEN={profile.width}x{profile.height}",
+            "-e", f"DESKTOP_TTL_SECONDS={profile.ttl_seconds}",
         ]  # fmt: skip
         for key, value in env.items():
             args += ["-e", f"{key}={value}"]
