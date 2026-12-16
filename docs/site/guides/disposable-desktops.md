@@ -107,11 +107,10 @@ These come in later slices of the design:
 
 - **Ending with the run.** In `swarmkit serve` a desktop lives until it is destroyed, its time limit
   passes or the server exits, not when the run that created it ends. Keep `ttl_seconds` short.
-- **Approval gates on desktop actions.** Until then, grant an agent only the desktop tools it may
-  use unattended, or set the server's `permission: readonly` so agents can look but not act.
-  As of 1.275.0, `readonly` is enforced by the default governance provider but not under
-  `governance.provider: agt`, whose shipped policies don't read the tier (#1157). With AGT, limit
-  the desktop tools you grant instead.
+- **Approval gates per action.** Today a person can approve every call to the server: set
+  `permission: strict` on it, or `permission_overrides: {desktop_type: strict}` for chosen tools,
+  and each call waits in the review inbox with its arguments. Per-profile gates (`approve:` in a
+  profile) come with slice 3.
 - **Numbered on-screen elements**, running commands, and reading or writing files.
 - **Watching a desktop live**, and the VM backend.
 

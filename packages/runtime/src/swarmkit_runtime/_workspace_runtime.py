@@ -76,11 +76,13 @@ from swarmkit_runtime.mcp import (
     collect_required_servers,
     parse_mcp_servers,
 )
+from swarmkit_runtime.mcp._approvals import InboxToolApprovals
 from swarmkit_runtime.model_providers import (
     MockModelProvider,
     ProviderRegistry,
 )
 from swarmkit_runtime.model_providers._registry import ModelProviderProtocol
+from swarmkit_runtime.review import FileReviewQueue
 
 if TYPE_CHECKING:
     from swarmkit_runtime._observability import Observability
@@ -587,7 +589,10 @@ class WorkspaceRuntime:
         credential_service = CredentialService(ws_root, credentials)
         mcp_manager = (
             MCPClientManager(
-                mcp_configs, workspace_root=ws_root, credential_service=credential_service
+                mcp_configs,
+                workspace_root=ws_root,
+                credential_service=credential_service,
+                approvals=InboxToolApprovals(FileReviewQueue(ws_root)),
             )
             if mcp_configs
             else None
@@ -750,8 +755,6 @@ class WorkspaceRuntime:
 
     def _review_queue(self) -> Any:
         """The workspace's review queue — where a funnel's approve layer opens its role-tasks."""
-        from swarmkit_runtime.review import FileReviewQueue  # noqa: PLC0415
-
         return FileReviewQueue(self._workspace_root)
 
     def reachability(self) -> Any:

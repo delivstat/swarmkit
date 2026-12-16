@@ -12,15 +12,18 @@ module is that single chokepoint, so no caller can route around it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
 from swarmkit_runtime._run_scope import current_run_id
+from swarmkit_runtime.mcp._approvals import ToolCallRequest
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.telemetry import record_governance_decision
 
 if TYPE_CHECKING:
     from swarmkit_runtime.governance import GovernanceProvider
+    from swarmkit_runtime.mcp._approvals import ToolApprovals
     from swarmkit_runtime.mcp._client import MCPClientManager, ToolResponse
 
 
@@ -39,6 +42,7 @@ async def check_mcp_permission(
     skill_id: str = "",
     requires: Requires | None = None,
     run_id: str | None = None,
+    arguments: Mapping[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """Resolve the permission tier and, for anything but ``open``, run
     ``governance.evaluate_action`` (recording the decision). Returns ``(allowed, reason)``.
@@ -77,22 +81,79 @@ async def check_mcp_permission(
     # to denying under readonly rather than to erroring on every governed call.
     _get_effects = getattr(mcp_manager, "get_effects", None)
     effects = _get_effects(server_id, tool_name) if _get_effects is not None else "unknown"
-    if permission == "open" or governance is None:
+    # The tiers are enforced here, not left to the provider: under AGT no shipped policy reads
+    # `server_permission`, so `readonly` and `strict` meant nothing there (#1157). Command packs
+    # and agent skills already enforce `readonly` themselves; this is the MCP path's equivalent.
+    if permission == "readonly" and effects != "read":
+        record_governance_decision(decision="deny", scope="mcp:call")
+        detail = (
+            "declares effects: write"
+            if effects == "write"
+            else "has no declared effect and the server sends no readOnlyHint, so it cannot be "
+            "shown to be read-only"
+        )
+        return False, (
+            f"server '{server_id}' is readonly and tool '{tool_name}' {detail}. "
+            "Declare it under the server's `effects:` map to allow it."
+        )
+    if permission == "open":
         return True, ""
-    decision = await governance.evaluate_action(
-        agent_id=agent_id,
-        action=f"mcp:call:{server_id}:{tool_name}",
-        scopes_required=scopes,
-        context={
+    reason = ""
+    if governance is not None:
+        context: dict[str, object] = {
             "server_permission": permission,
             "effects": effects,
             "provider": "mcp",
             "container": server_id,
             "member": tool_name,
-        },
-    )
-    record_governance_decision(decision="allow" if decision.allowed else "deny", scope="mcp:call")
-    return decision.allowed, decision.reason
+        }
+        if permission == "strict":
+            # A person is asked next; the policy decides only whether the call may be asked about.
+            context["approval"] = "pending"
+        decision = await governance.evaluate_action(
+            agent_id=agent_id,
+            action=f"mcp:call:{server_id}:{tool_name}",
+            scopes_required=scopes,
+            context=context,
+        )
+        record_governance_decision(
+            decision="allow" if decision.allowed else "deny", scope="mcp:call"
+        )
+        if not decision.allowed:
+            return False, decision.reason
+        reason = decision.reason
+    if permission == "strict":
+        return await _ask_a_person(
+            mcp_manager,
+            governance,
+            ToolCallRequest(
+                agent_id=agent_id,
+                server_id=server_id,
+                tool_name=tool_name,
+                skill_id=skill_id,
+                run_id=run_id,
+                arguments=arguments,
+            ),
+        )
+    return True, reason
+
+
+async def _ask_a_person(
+    mcp_manager: MCPClientManager | None,
+    governance: GovernanceProvider | None,
+    call: ToolCallRequest,
+) -> tuple[bool, str]:
+    """`strict`: a person approves this one call, or it doesn't run. No approver is a denial."""
+    approvals: ToolApprovals | None = getattr(mcp_manager, "approvals", None)
+    if approvals is None:
+        record_governance_decision(decision="deny", scope="mcp:call")
+        return False, (
+            f"server '{call.server_id}' is strict: each call needs a person's approval, and this "
+            "runtime has no approval inbox to ask through, so the call was not run"
+        )
+    outcome = await approvals.request(call, governance)
+    record_governance_decision(decision="allow" if outcome.granted else "deny", scope="mcp:call")
+    return outcome.granted, outcome.reason
 
 
 async def governed_mcp_call(
@@ -125,6 +186,7 @@ async def governed_mcp_call(
         skill_id=skill_id,
         requires=requires,
         run_id=run_id,
+        arguments=arguments,
     )
     if not allowed:
         raise MCPCallDenied(reason)
