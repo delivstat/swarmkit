@@ -866,3 +866,70 @@ async def test_mock_latency_jitter_stays_within_bounds(monkeypatch: pytest.Monke
         await provider.complete(req)
         ms = (time.perf_counter() - t) * 1000
         assert 55 <= ms < 500, ms  # base 100 +/- 40, generous upper bound for a loaded CI box
+
+
+# ---- a tool's images on OpenAI-compatible providers (#1146) -------------
+
+
+def _tool_turn(
+    *results: tuple[str, str], images: int = 1, text: str | None = None
+) -> CompletionRequest:
+    """The tool loop's shape: an assistant turn calling tools, then a user turn holding each
+    result, then any images the tools returned (``_tool_loop.py``)."""
+    calls = tuple(
+        ContentBlock(type="tool_use", tool_use_id=cid, tool_name="screenshot", tool_input={})
+        for cid, _ in results
+    )
+    answer: list[ContentBlock] = [
+        ContentBlock(type="tool_result", tool_use_id=cid, tool_result=out) for cid, out in results
+    ]
+    if text:
+        answer.append(ContentBlock(type="text", text=text))
+    answer += [
+        ContentBlock(type="image", image_data="iVBORw0KGgo=", image_media_type="image/png")
+    ] * images
+    return CompletionRequest(
+        model="gpt-x",
+        messages=(
+            Message(role="user", content="take a screenshot"),
+            Message(role="assistant", content=calls),
+            Message(role="user", content=tuple(answer)),
+        ),
+    )
+
+
+def _shape(msgs: list[dict[str, Any]]) -> list[str]:
+    def one(m: dict[str, Any]) -> str:
+        if m.get("tool_calls"):
+            return f"{m['role']}:calls"
+        if m["role"] == "tool":
+            return f"tool:{m['tool_call_id']}"
+        c = m["content"]
+        return f"{m['role']}:" + ("text" if isinstance(c, str) else "+".join(p["type"] for p in c))
+
+    return [one(m) for m in msgs]
+
+
+def test_tool_replies_follow_the_call_and_the_image_comes_after() -> None:
+    # Chat Completions requires the tool messages answering an assistant's tool_calls to follow
+    # it directly; an image can't ride in a tool message, so it follows them as a user message.
+    msgs = _build_openai_messages(_tool_turn(("c1", "captured")))
+    assert _shape(msgs) == ["user:text", "assistant:calls", "tool:c1", "user:image_url"]
+    assert msgs[2]["content"] == "captured"
+    assert msgs[3]["content"][0]["image_url"]["url"] == "data:image/png;base64,iVBORw0KGgo="
+
+
+def test_several_tool_replies_all_come_before_the_images() -> None:
+    msgs = _build_openai_messages(_tool_turn(("c1", "a"), ("c2", "b"), images=2, text="note"))
+    assert _shape(msgs) == [
+        "user:text",
+        "assistant:calls",
+        "tool:c1",
+        "tool:c2",
+        "user:text+image_url+image_url",
+    ]
+
+
+def test_tool_replies_without_images_are_unchanged() -> None:
+    msgs = _build_openai_messages(_tool_turn(("c1", "a"), ("c2", "b"), images=0))
+    assert _shape(msgs) == ["user:text", "assistant:calls", "tool:c1", "tool:c2"]
