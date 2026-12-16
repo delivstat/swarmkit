@@ -27,7 +27,7 @@ from swarmkit_runtime.model_providers import (
 )
 from swarmkit_runtime.model_providers._anthropic import _to_anthropic_messages
 from swarmkit_runtime.model_providers._google import _to_google_config
-from swarmkit_runtime.model_providers._ollama import _to_ollama_payload
+from swarmkit_runtime.model_providers._ollama import _build_messages, _to_ollama_payload
 from swarmkit_runtime.model_providers._openai import (
     _build_openai_messages,
     _to_openai_kwargs,
@@ -933,3 +933,80 @@ def test_several_tool_replies_all_come_before_the_images() -> None:
 def test_tool_replies_without_images_are_unchanged() -> None:
     msgs = _build_openai_messages(_tool_turn(("c1", "a"), ("c2", "b"), images=0))
     assert _shape(msgs) == ["user:text", "assistant:calls", "tool:c1", "tool:c2"]
+
+
+# ---- the Ollama tool loop keeps its calls and results (#1147) -----------
+
+
+def _ollama_tool_turn(ids: tuple[str, ...], *, images: int = 0) -> CompletionRequest:
+    """The tool loop's shape: the model's tool calls, then each result, then any images."""
+    calls = tuple(
+        ContentBlock(type="tool_use", tool_use_id=cid, tool_name=f"tool_{i}", tool_input={"n": i})
+        for i, cid in enumerate(ids)
+    )
+    answer = (
+        tuple(
+            ContentBlock(type="tool_result", tool_use_id=cid, tool_result=f"result {i}")
+            for i, cid in enumerate(ids)
+        )
+        + (ContentBlock(type="image", image_data="iVBORw0KGgo=", image_media_type="image/png"),)
+        * images
+    )
+    return CompletionRequest(
+        model="qwen3",
+        messages=(
+            Message(role="user", content="go"),
+            Message(role="assistant", content=(ContentBlock(type="text", text="Calling."), *calls)),
+            Message(role="user", content=answer),
+        ),
+    )
+
+
+def test_ollama_keeps_the_models_tool_calls() -> None:
+    msgs = _build_messages(_ollama_tool_turn(("c1", "c2")), remap_tool_role=False)
+    assert msgs[1] == {
+        "role": "assistant",
+        "content": "Calling.",
+        "tool_calls": [
+            {"function": {"name": "tool_0", "arguments": {"n": 0}}},
+            {"function": {"name": "tool_1", "arguments": {"n": 1}}},
+        ],
+    }
+
+
+def test_ollama_sends_each_result_as_a_tool_message_named_for_its_call() -> None:
+    msgs = _build_messages(_ollama_tool_turn(("c1", "c2")), remap_tool_role=False)
+    assert msgs[2:] == [
+        {"role": "tool", "content": "result 0", "tool_name": "tool_0"},
+        {"role": "tool", "content": "result 1", "tool_name": "tool_1"},
+    ]
+
+
+def test_ollama_names_results_by_position_when_calls_have_no_ids() -> None:
+    # Ollama often returns tool calls without an id (_from_ollama_response defaults it to "").
+    msgs = _build_messages(_ollama_tool_turn(("", "")), remap_tool_role=False)
+    assert [m["tool_name"] for m in msgs[2:]] == ["tool_0", "tool_1"]
+
+
+def test_ollama_gemma_gets_tool_responses_and_images_follow_the_results() -> None:
+    msgs = _build_messages(_ollama_tool_turn(("c1",), images=1), remap_tool_role=True)
+    assert [m["role"] for m in msgs] == ["user", "assistant", "tool_responses", "user"]
+    assert msgs[3] == {"role": "user", "content": "", "images": ["iVBORw0KGgo="]}
+
+
+def test_ollama_plain_text_and_image_messages_are_unchanged() -> None:
+    req = CompletionRequest(
+        model="qwen3",
+        messages=(
+            Message(
+                role="user",
+                content=(
+                    ContentBlock(type="text", text="What is this?"),
+                    ContentBlock(type="image", image_data="AAA=", image_media_type="image/png"),
+                ),
+            ),
+        ),
+    )
+    assert _build_messages(req, remap_tool_role=False) == [
+        {"role": "user", "content": "What is this?", "images": ["AAA="]}
+    ]

@@ -131,22 +131,48 @@ class OllamaModelProvider(FamilyBase):
 
 def _build_messages(request: CompletionRequest, *, remap_tool_role: bool) -> list[dict[str, Any]]:
     """Convert request messages to Ollama's format."""
+    tool_role = "tool_responses" if remap_tool_role else "tool"
     messages: list[dict[str, Any]] = []
     if request.system:
         messages.append({"role": "system", "content": request.system})
+    # The model's last tool calls, so each result can be named for its call (#1147): by id, or by
+    # position, since Ollama often returns calls without an id.
+    called: list[tuple[str, str]] = []
     for msg in request.messages:
         role: str = msg.role
         if remap_tool_role and role == "tool":
             role = "tool_responses"
         if isinstance(msg.content, str):
             messages.append({"role": role, "content": msg.content})
-        else:
-            text_parts = [b.text for b in msg.content if b.type == "text" and b.text]
-            images = [b.image_data for b in msg.content if b.type == "image" and b.image_data]
-            entry: dict[str, Any] = {"role": role, "content": " ".join(text_parts)}
-            if images:
-                entry["images"] = images
-            messages.append(entry)
+            continue
+        text_parts = [b.text for b in msg.content if b.type == "text" and b.text]
+        images = [b.image_data for b in msg.content if b.type == "image" and b.image_data]
+        calls = [b for b in msg.content if b.type == "tool_use"]
+        results = [b for b in msg.content if b.type == "tool_result"]
+        entry: dict[str, Any] = {"role": role, "content": " ".join(text_parts)}
+        if calls:
+            entry["tool_calls"] = [
+                {"function": {"name": b.tool_name or "", "arguments": b.tool_input or {}}}
+                for b in calls
+            ]
+            called = [(b.tool_use_id or "", b.tool_name or "") for b in calls]
+        if results:
+            # Tool results go back as `tool` messages, which Ollama shows the model as the answers
+            # to its calls; the turn's text and images (a screenshot) follow as a user message.
+            by_id = {cid: name for cid, name in called if cid}
+            for i, b in enumerate(results):
+                name = by_id.get(b.tool_use_id or "") or (called[i][1] if i < len(called) else "")
+                out = b.tool_result if isinstance(b.tool_result, str) else json.dumps(b.tool_result)
+                tool_msg: dict[str, Any] = {"role": tool_role, "content": out or ""}
+                if name:
+                    tool_msg["tool_name"] = name
+                messages.append(tool_msg)
+            called = []
+            if not (text_parts or images):
+                continue
+        if images:
+            entry["images"] = images
+        messages.append(entry)
     return messages
 
 
