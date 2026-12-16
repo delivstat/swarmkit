@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import os
 from contextvars import ContextVar
@@ -1401,7 +1402,7 @@ class WorkspaceRuntime:
         if not ended or self._mcp_manager is None:
             return
         end = getattr(self._mcp_manager, "end_run_desktops", None)
-        if end is not None:
+        if inspect.iscoroutinefunction(end):  # a stand-in manager (a mock) has nothing to end
             await end(run_id)
 
     async def _finalize(self, trace: Any, token: Any, topology_name: str) -> list[RunEvent]:

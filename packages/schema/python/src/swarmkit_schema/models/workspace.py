@@ -1536,6 +1536,15 @@ class Limits1(BaseModel):
     )
 
 
+class ApproveEnum(StrEnum):
+    create = "create"
+    click = "click"
+    type = "type"
+    key = "key"
+    scroll = "scroll"
+    destroy = "destroy"
+
+
 class OnReject(StrEnum):
     """
     What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3.
@@ -1596,6 +1605,10 @@ class DesktopProfile(BaseModel):
     )
     screen: Screen | None = None
     limits: Limits1 | None = None
+    approve: list[ApproveEnum] | None = Field(
+        None,
+        description="Actions on desktops of this profile that wait for a person's approval, like `permission: strict` for those tools only: `create` for desktop_create with this profile, the rest for calls to a desktop of it. Raises a call to strict; never lowers the server's own tier. See design/details/resumable-approvals.md §6.",
+    )
     on_reject: OnReject | None = Field(
         "keep",
         description="What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3.",

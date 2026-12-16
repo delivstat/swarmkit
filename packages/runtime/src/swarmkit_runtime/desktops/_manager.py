@@ -257,6 +257,20 @@ class DesktopManager:
             await self.destroy(desktop_id)
         return ended
 
+    def requires_approval(self, tool: str, *, desktop_id: str = "", profile_id: str = "") -> bool:
+        """Whether the profile lists this action in ``approve:`` (resumable-approvals.md §6).
+
+        ``desktop_create`` is judged by the profile it names; every other call by its desktop's.
+        An unknown desktop or profile answers False: the call then fails on its own terms.
+        """
+        action = tool.removeprefix("desktop_")
+        if tool == "desktop_create":
+            profile = self.config.profiles.get(profile_id)
+        else:
+            desktop = self._desktops.get(desktop_id)
+            profile = desktop.profile if desktop else None
+        return profile is not None and action in profile.approve
+
     async def rejected(self, desktop_id: str) -> tuple[str, str]:
         """A call to this desktop was rejected or expired: apply its profile's ``on_reject``.
 

@@ -339,6 +339,13 @@ export interface Profile {
      */
     allow?: string[];
     /**
+     * Actions on desktops of this profile that wait for a person's approval, like `permission:
+     * strict` for those tools only: `create` for desktop_create with this profile, the rest for
+     * calls to a desktop of it. Raises a call to strict; never lowers the server's own tier.
+     * See design/details/resumable-approvals.md §6.
+     */
+    approve?: Approve[];
+    /**
      * `container` (docker or podman). A VM backend is planned.
      */
     backend?: ProfileBackend;
@@ -373,6 +380,8 @@ export interface Profile {
      */
     start?: Array<string[]>;
 }
+
+export type Approve = "create" | "click" | "type" | "key" | "scroll" | "destroy";
 
 /**
  * `container` (docker or podman). A VM backend is planned.

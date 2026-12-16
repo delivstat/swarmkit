@@ -1,6 +1,6 @@
 ---
 title: Resumable approvals, and what a reviewer's answer does to the flow
-status: slices 2 and 3 shipped (runtime 1.276.0); slice 4 to come
+status: slices 2 and 3 and `approve:` shipped (runtime 1.276.0); desktop audit events and screenshot artifacts to come
 issue: "#1165"
 ---
 
@@ -217,6 +217,13 @@ A profile's `approve: [type, key, click, …]` marks those tools `strict` for de
 without the workspace author writing `permission_overrides` per tool. It is sugar over the same
 mechanism: the server reports the profile's tools as needing approval, and the call goes through
 §1–§3.
+
+*As built (runtime 1.276.0):* when a call to a desktop server isn't already `strict`, the
+governed-call check asks the server's `desktop_approval(tool, desktop_id, profile)`, which answers
+from the desktop's profile (or, for `desktop_create`, the profile named). `"strict"` raises the
+call to strict; nothing lowers a tier, and `readonly` is decided first. A server that can't be
+asked fails closed: the call waits for a person. Only desktop servers are asked, and never about
+the runtime's own lifecycle calls. Actions: `create`, `click`, `type`, `key`, `scroll`, `destroy`.
 
 ## API shape
 
