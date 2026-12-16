@@ -359,7 +359,15 @@ export interface Profile {
      * sandbox's egress proxy.
      */
     network?: Network;
-    screen?:  Screen;
+    /**
+     * What happens to a desktop when a person rejects one of its calls, or nobody answers in
+     * time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed
+     * and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A
+     * change request always keeps it, for the retry. See design/details/resumable-approvals.md
+     * §3.
+     */
+    on_reject?: OnReject;
+    screen?:    Screen;
     /**
      * Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.
      */
@@ -415,6 +423,15 @@ export interface ProfileLimits {
  * sandbox's egress proxy.
  */
 export type Network = "deny" | "allowlist";
+
+/**
+ * What happens to a desktop when a person rejects one of its calls, or nobody answers in
+ * time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed
+ * and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A
+ * change request always keeps it, for the retry. See design/details/resumable-approvals.md
+ * §3.
+ */
+export type OnReject = "keep" | "destroy" | "stop";
 
 export interface Screen {
     height?: number;

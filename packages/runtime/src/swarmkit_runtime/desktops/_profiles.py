@@ -41,6 +41,8 @@ class DesktopProfile:
     #: The longest the desktop may live while calls to it wait for a person: waiting pauses the
     #: ttl clock, never past ``created + max_lifetime`` (resumable-approvals.md §4).
     hold_seconds: int = 7200
+    #: After a rejected or expired call: ``keep``, ``destroy``, or ``stop`` the run.
+    on_reject: str = "keep"
     network: str = "deny"
     allow: tuple[str, ...] = ()
     files: tuple[DesktopFile, ...] = ()
@@ -99,6 +101,7 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         memory_mb=int(limits.get("memory_mb", 2048)),
         ttl_seconds=int(limits.get("ttl_seconds", 1800)),
         hold_seconds=int(limits.get("hold_seconds", 7200)),
+        on_reject=str(raw.get("on_reject", "keep")),
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
