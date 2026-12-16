@@ -1524,7 +1524,13 @@ class Limits1(BaseModel):
     memory_mb: int | None = Field(2048, ge=256, le=32768)
     ttl_seconds: int | None = Field(
         1800,
-        description="The desktop is destroyed this long after it was created, whatever the agent does.",
+        description="The desktop's working time: it is destroyed this long after it was created, whatever the agent does. Time spent waiting for a person to answer one of its calls doesn't count (see hold_seconds).",
+        ge=60,
+        le=86400,
+    )
+    hold_seconds: int | None = Field(
+        7200,
+        description="The longest a desktop may live, counted from its creation, while calls to it wait for a person's approval: waiting pauses its ttl_seconds clock, never past this. See design/details/resumable-approvals.md §4.",
         ge=60,
         le=86400,
     )

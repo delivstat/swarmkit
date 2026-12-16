@@ -226,6 +226,9 @@ def run_server(workspace: Path) -> None:
     swept = asyncio.run(_manager.sweep())
     if swept:
         print(f"removed {len(swept)} orphaned desktop(s): {', '.join(swept)}", file=sys.stderr)
+    if adopted := _manager.adopted():
+        print(f"adopted {len(adopted)} desktop(s) kept for a parked run: {', '.join(adopted)}",
+              file=sys.stderr)  # fmt: skip
 
     def _stop(_signum: int, _frame: object) -> None:
         raise SystemExit(0)

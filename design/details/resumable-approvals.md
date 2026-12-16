@@ -1,6 +1,6 @@
 ---
 title: Resumable approvals, and what a reviewer's answer does to the flow
-status: slice 2 shipped (runtime 1.276.0); slices 3–4 to come
+status: slice 2 and the hold half of slice 3 shipped (runtime 1.276.0); `on_reject`, run-end and slice 4 to come
 issue: "#1165"
 ---
 
@@ -170,6 +170,23 @@ approval for an instruction it invented.
 The desktop server reads the inbox, not a new API, because it already knows the workspace root and
 the inbox is the record of what's awaited. The runtime doesn't have to tell it anything.
 
+*As built (runtime 1.276.0):*
+
+- **A hold pauses the clock rather than extending it by an interval.** Each reaper pass adds the
+  time a person was deciding, so after an approval the agent has the working time it had when it
+  asked, instead of a desktop that passed `created + ttl` while it waited and ends the moment the
+  hold lifts. A held desktop always has at least four reaper passes left.
+- **The cap is `created + max(ttl_seconds, hold_seconds)`**, and it's a label (`…deadline`) that
+  never changes: another process can remove a desktop past it without asking anyone. The moving
+  expiry lives in the guest, in `/tmp/desktop.expires` (the session user can't write `/run`). An
+  allowlisted desktop's egress proxy is bounded by the deadline too, so a hold keeps its network;
+  destroying the desktop removes the proxy as before.
+- **Kept at exit** means the guest's clock is moved to the deadline and marked with the working
+  time left (`/tmp/desktop.held`). Adoption needs that mark: it is how the next server tells a
+  desktop kept for a parked run from one orphaned by a killed server, which is still removed. By
+  the time the run resumes, its item is answered and no longer pending, so the mark, not the
+  inbox, is what carries the desktop across.
+
 ### 5. Ending a desktop with its run
 
 - **Each call carries the run.** The MCP call's `_meta` carries `swarmkit/run_id`, and the desktop
@@ -201,8 +218,8 @@ mechanism: the server reports the profile's tools as needing approval, and the c
 1. **This note.**
 2. **Park and resume** (§1–§3, without the desktop parts): the parked turn, re-entry, the answers
    and their messages, `request-changes`, serve auto-resume, `approvals` in the schema.
-3. **Desktops:** the guest's expiry file, holds, adoption, `on_reject`, `hold_seconds`, and run-end
-   cleanup (§4–§5).
+3. **Desktops:** the guest's expiry file, holds, adoption and `hold_seconds` (§4, shipped), then
+   `on_reject` and run-end cleanup (§3, §5).
 4. **Per-profile `approve`** (§6), audit events for desktop actions, and screenshots through
    `ArtifactService`.
 

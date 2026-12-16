@@ -23,10 +23,13 @@ from swarmkit_runtime.desktops import _server as srv
 from swarmkit_runtime.desktops._backend import (
     BackendError,
     ContainerBackend,
+    GuestClock,
     RunningDesktop,
     desktop_dockerfile,
 )
 from swarmkit_runtime.desktops._manager import (
+    L_CREATED,
+    L_DEADLINE,
     L_EXPIRES,
     L_OWNER,
     L_WORKSPACE,
@@ -67,6 +70,8 @@ class FakeBackend:
         self.inputs: list[tuple[str, ...]] = []
         self.removed: list[str] = []
         self.fail_start = False
+        #: The guest's own clock: name → (expires, held_remaining).
+        self.clocks: dict[str, tuple[int, int | None]] = {}
 
     async def prepare(self, profile: DesktopProfile) -> str:
         return "swarmkit-desktop:fake"
@@ -80,10 +85,22 @@ class FakeBackend:
         labels: Mapping[str, str],
         network_args: Sequence[str],
         env: Mapping[str, str],
+        expires: int,
     ) -> None:
         if self.fail_start:
             raise BackendError("no space left on device")
         self.containers[name] = {**labels, "_network": " ".join(network_args)}
+        self.clocks[name] = (expires, None)
+
+    async def set_clock(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        self.clocks[name] = (expires, held_remaining)
+
+    def set_clock_now(self, name: str, expires: int, held_remaining: int | None = None) -> None:
+        self.clocks[name] = (expires, held_remaining)
+
+    async def guest_clock(self, name: str) -> GuestClock:
+        expires, held = self.clocks.get(name, (None, None))
+        return GuestClock(expires, held)
 
     async def screenshot(self, name: str) -> bytes:
         return PNG
@@ -205,11 +222,11 @@ class TestSelfEnforcedLimit:
         monkeypatch.setattr(backend, "_wait_ready", _ready)
         await backend.start(
             "desk-1", DesktopProfile("d", "x", ttl_seconds=90), "img",
-            labels={}, network_args=("--network", "none"), env={},
+            labels={}, network_args=("--network", "none"), env={}, expires=1_900_000_000,
         )  # fmt: skip
         create = calls[0]
         assert create[:2] == ("create", "--rm")
-        assert "DESKTOP_TTL_SECONDS=90" in create
+        assert "DESKTOP_EXPIRES=1900000000" in create
 
 
 class TestImage:
@@ -231,7 +248,10 @@ class TestLeases:
         m, backend, clock = _manager(tmp_path)
         d = await m.create("editor-desk")
         labels = backend.containers[d.id]
-        assert labels[L_EXPIRES] == str(int(clock.now + 120))
+        # The hard deadline: ttl 120, default hold 7200, so the longest it may ever live is 7200.
+        assert labels[L_DEADLINE] == str(int(clock.now + 7200))
+        assert labels[L_CREATED] == str(int(clock.now))
+        assert backend.clocks[d.id] == (int(clock.now + 120), None)  # the guest ends at the ttl
         assert labels[L_OWNER] == f"{socket.gethostname()}:{os.getpid()}"
         assert labels["_network"] == "--network none"  # deny: no network at all
 
@@ -510,3 +530,177 @@ class TestRealDesktop:
         m = DesktopManager(load_desktops_config(tmp_path), backend)
         assert orphan in await m.sweep()
         assert not await backend.running({"swarmkit.desktop": orphan})
+
+    async def test_a_kept_desktop_outlives_its_limit_and_server_and_is_adopted(
+        self, tmp_path: Path
+    ) -> None:
+        """resumable-approvals.md §4, for real: a 5 s desktop that a person is deciding about
+        survives its limit and its server's exit, and the next server adopts it."""
+        _workspace(
+            tmp_path,
+            """
+        desktops:
+          profiles: [{id: d, description: A desk., image: {packages: [mousepad]}}]
+        """,
+        )
+        script = textwrap.dedent(f"""
+            import asyncio, dataclasses
+            from swarmkit_runtime.desktops import load_desktops_config
+            from swarmkit_runtime.desktops._backend import ContainerBackend
+            from swarmkit_runtime.desktops._manager import DesktopManager
+            awaited = set()
+            async def main():
+                cfg = load_desktops_config({str(tmp_path)!r})
+                short = dataclasses.replace(cfg.profiles["d"], ttl_seconds=5, hold_seconds=300)
+                cfg = dataclasses.replace(cfg, profiles={{"d": short}})
+                m = DesktopManager(cfg, ContainerBackend("docker"), awaited=lambda: awaited)
+                d = await m.create("d")
+                awaited.add(d.id)  # a call to it is waiting for a person
+                await m.hold()
+                print(d.id, flush=True)
+                m.shutdown_now()  # the CLI run parked and exited
+            asyncio.run(main())
+        """)
+        out = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+        desk = out.stdout.strip()
+        assert desk.startswith("desk-"), out.stderr
+        backend = ContainerBackend("docker")
+        try:
+            await asyncio.sleep(12)  # well past its 5 s limit
+            assert await backend.running({"swarmkit.desktop": desk}), "a kept desktop ended"
+            clock = await backend.guest_clock(desk)
+            assert clock.held_remaining is not None  # marked kept, with its working time
+
+            m = DesktopManager(load_desktops_config(tmp_path), backend, awaited=set)
+            assert await m.sweep() == []
+            assert m.adopted() == [desk]
+            assert (await backend.guest_clock(desk)).held_remaining is None  # adopted: unmarked
+        finally:
+            await backend.remove(desk)
+            await backend.remove(f"swarmkit-proxy-{desk[:12]}")
+
+
+# ---- holds (design/details/resumable-approvals.md §4) ----------------------------------------
+
+
+def _held_manager(
+    tmp_path: Path,
+    awaited: set[str],
+    *,
+    clock: Clock | None = None,
+    backend: FakeBackend | None = None,
+) -> tuple[DesktopManager, FakeBackend, Clock]:
+    backend, clock = backend or FakeBackend(), clock or Clock()
+    cfg = load_desktops_config(_workspace(tmp_path, EDITOR))
+    return DesktopManager(cfg, backend, clock=clock, awaited=lambda: awaited), backend, clock
+
+
+@pytest.mark.asyncio
+class TestHolds:
+    async def test_waiting_for_a_person_pauses_the_clock(self, tmp_path: Path) -> None:
+        awaited: set[str] = set()
+        m, backend, clock = _held_manager(tmp_path, awaited)
+        d = await m.create("editor-desk")  # ttl 120
+        awaited.add(d.id)
+        # A person takes 10 minutes; the reaper passes every 15 s. The desktop's 120 s of working
+        # time would have run out at 120 s; held, it's still there, and has its time left after.
+        for _ in range(40):
+            clock.now += 15
+            assert await m.reap() == []
+        awaited.clear()
+        clock.now += 15
+        await m.reap()
+        left = m.get(d.id).expires - clock.now
+        assert 0 < left <= 120
+        assert backend.clocks[d.id][0] == int(m.get(d.id).expires)  # the guest was told
+
+    async def test_a_hold_never_passes_the_deadline(self, tmp_path: Path) -> None:
+        awaited: set[str] = set()
+        m, _backend, clock = _held_manager(tmp_path, awaited)
+        d = await m.create("editor-desk")
+        awaited.add(d.id)
+        deadline = d.deadline
+        while clock.now < deadline + 60:
+            clock.now += 15
+            await m.reap()
+        assert d.id not in [x.id for x in m.owned()]  # removed at the deadline, held or not
+
+    async def test_a_desktop_nobody_is_deciding_about_is_not_held(self, tmp_path: Path) -> None:
+        m, _backend, clock = _held_manager(tmp_path, {"desk-someone-else"})
+        d = await m.create("editor-desk")
+        clock.now += 121
+        assert await m.reap() == [d.id]
+
+    async def test_an_awaited_desktop_outlives_its_server_and_is_adopted(
+        self, tmp_path: Path
+    ) -> None:
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        backend = FakeBackend()
+        awaited: set[str] = set()
+        first, _, clock = _held_manager(tmp_path, awaited, backend=backend)
+        d = await first.create("editor-desk")
+        kept_other = await first.create("editor-desk")
+        awaited.add(d.id)
+        clock.now += 30  # 90 s of working time left
+        first.shutdown_now()
+
+        # Kept: the guest now ends at the deadline, marked with the 90 s it had left. The other
+        # desktop was removed, as before.
+        assert d.id in backend.containers and kept_other.id not in backend.containers
+        assert backend.clocks[d.id] == (int(d.deadline), 90)
+
+        # The server was a CLI run that parked and exited; its owner is now a dead process.
+        backend.containers[d.id][L_OWNER] = f"{socket.gethostname()}:{dead.pid}"
+        clock.now += 3600  # an hour later, someone approves and the run resumes
+        awaited.clear()
+        second, _, _ = _held_manager(tmp_path, awaited, clock=clock, backend=backend)
+        assert await second.sweep() == []
+        assert second.adopted() == [d.id]
+        adopted = second.get(d.id)
+        assert adopted.expires == clock.now + 90  # its working time, given back
+        assert backend.clocks[d.id] == (int(adopted.expires), None)  # no longer marked kept
+
+        # Destroying an adopted desktop removes its egress proxy too (not in this process's stack).
+        await second.destroy(d.id)
+        assert f"swarmkit-proxy-{d.id[:12]}" in backend.removed
+
+    async def test_an_orphan_that_was_not_kept_is_still_removed(self, tmp_path: Path) -> None:
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        m, backend, clock = _held_manager(tmp_path, set())
+        backend.containers["desk-orphan"] = {
+            L_WORKSPACE: m._workspace,
+            L_OWNER: f"{socket.gethostname()}:{dead.pid}",
+            L_CREATED: str(int(clock.now)),
+            L_DEADLINE: str(int(clock.now + 7200)),
+            "swarmkit.desktop.profile": "editor-desk",
+        }
+        backend.clocks["desk-orphan"] = (int(clock.now + 100), None)  # never marked kept
+        assert await m.sweep() == ["desk-orphan"]
+
+
+def test_awaited_desktops_reads_pending_desktop_calls(tmp_path: Path) -> None:
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from swarmkit_runtime.desktops._manager import awaited_desktops  # noqa: PLC0415
+    from swarmkit_runtime.review import FileReviewQueue, ReviewItem  # noqa: PLC0415
+
+    queue = FileReviewQueue(tmp_path)
+
+    def item(item_id: str, tool: str, arguments: str) -> ReviewItem:
+        return ReviewItem(
+            id=item_id, topology_id="t", agent_id="a", skill_id="s", verdict={}, reason="",
+            output={"provider": "mcp", "server": "desktop", "tool": tool, "arguments": arguments},
+            timestamp=datetime.now(tz=UTC),
+        )  # fmt: skip
+
+    queue.submit(item("a", "desktop_click", '{"desktop_id": "desk-0a1b2c3d", "x": 1, "y": 2}'))
+    # Cut short by the inbox: the id comes first, so it's still found.
+    queue.submit(item("b", "desktop_type", '{"desktop_id": "desk-deadbeef", "text": "long… (9'))
+    queue.submit(item("c", "append_note", '{"desktop_id": "desk-11111111"}'))  # not a desktop tool
+    queue.submit(item("d", "desktop_key", '{"desktop_id": "desk-22222222", "keys": "Return"}'))
+    queue.resolve("d", "approved")  # answered: nobody is deciding any more
+    assert awaited_desktops(tmp_path) == {"desk-0a1b2c3d", "desk-deadbeef"}
