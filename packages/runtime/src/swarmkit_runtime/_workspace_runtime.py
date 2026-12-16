@@ -356,6 +356,13 @@ _REFERENCE_JUDGE_SYSTEM = (
 )
 
 
+def _parks(exc: BaseException) -> bool:
+    """The run is waiting for a person and will resume; a stop ends it like any other ending."""
+    from swarmkit_runtime.review._hitl import HITLDeferredError, RunStoppedError  # noqa: PLC0415
+
+    return isinstance(exc, HITLDeferredError) and not isinstance(exc, RunStoppedError)
+
+
 class WorkspaceRuntime:
     """The backend that both CLI and HTTP server call into.
 
@@ -1114,6 +1121,7 @@ class WorkspaceRuntime:
 
             # Scope run-state (tasks.json / scope.json / results) to this run's own
             # directory so concurrent runs in one process don't corrupt each other.
+            # (A run that parks keeps its desktops; any other ending ends them, below.)
             with run_context(self._workspace_root, run_thread):
                 result = await graph.ainvoke(
                     {
@@ -1131,15 +1139,21 @@ class WorkspaceRuntime:
                         "configurable": {"thread_id": run_thread},
                     },
                 )
-        except BaseException:
+        except BaseException as exc:
+            parked = _parks(exc)
             # A run that PARKS raises out of the node — a funnel gate deferring to a human is the
             # ordinary case now, not an error. Without this the trace was never written, the audit
             # events were never persisted and the run-scope token leaked, so a deferred run left no
             # record of the work it had already done and paid for.
             await self._finalize(trace, _run_scope_token, topology_name)
             raise
+        else:
+            parked = False
         finally:
             set_active_policy(None)
+            if self._mcp_manager is not None:
+                # Before the servers close: under `serve` and chat they outlive the run.
+                await self._end_run_desktops(run_thread, ended=not parked)
             if owns_mcp and self._mcp_manager is not None:
                 await self._mcp_manager.close_all()
 
@@ -1243,6 +1257,7 @@ class WorkspaceRuntime:
         if owns_mcp and self._mcp_manager is not None:
             required = collect_required_servers(topology)
             await self._mcp_manager.start_required(required)
+        parked = True  # until the resume returns or fails for another reason
         try:
             result = await graph.ainvoke(
                 None,
@@ -1251,7 +1266,13 @@ class WorkspaceRuntime:
                     "configurable": {"thread_id": thread_id},
                 },
             )
+            parked = False
+        except BaseException as exc:
+            parked = _parks(exc)
+            raise
         finally:
+            if self._mcp_manager is not None:
+                await self._end_run_desktops(thread_id, ended=not parked)
             if owns_mcp and self._mcp_manager is not None:
                 await self._mcp_manager.close_all()
 
@@ -1370,6 +1391,18 @@ class WorkspaceRuntime:
             or "(no response)"
         )
         return _parse_result("reference", text)
+
+    async def _end_run_desktops(self, run_id: str, *, ended: bool) -> None:
+        """A run that ended (not parked) ends the desktops it created (resumable-approvals.md §5).
+
+        A run that parks is coming back to them; their holds and the adoption at the next server's
+        start keep them for it.
+        """
+        if not ended or self._mcp_manager is None:
+            return
+        end = getattr(self._mcp_manager, "end_run_desktops", None)
+        if end is not None:
+            await end(run_id)
 
     async def _finalize(self, trace: Any, token: Any, topology_name: str) -> list[RunEvent]:
         """Close a run out: finish the trace, write it, leave the scope and persist its events.

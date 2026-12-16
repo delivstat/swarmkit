@@ -46,6 +46,7 @@ desktops:
       screen: { width: 1024, height: 700 }
       limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800, hold_seconds: 7200 }
       network: deny                 # or allowlist, with allow: [host, …]
+      on_reject: keep               # after a refused call: keep, destroy, or stop the run
       files:
         - { from: fixtures/notes.txt, to: /home/user/notes.txt }   # copied in, never mounted
 ```
@@ -106,6 +107,20 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
   someone is deciding about isn't removed: it stays up, until its deadline at most, and the next
   desktop server for the workspace (the resumed run's) adopts it with its remaining working time.
   Every other desktop is removed at exit, as before.
+- **A desktop ends with its run.** Each call to the server carries its run, and the desktop is
+  labelled with it. When the run completes, fails or is stopped, the runtime tells the server and
+  that run's desktops are destroyed, even under `swarmkit serve`, where the server outlives runs.
+  A run that parks keeps them.
+
+## When a person says no
+
+What a refused call does depends on the answer, and for a desktop on its profile's `on_reject`:
+
+| Answer | The call | The desktop |
+| --- | --- | --- |
+| Approved (with or without a comment) | runs; the agent sees any comment | stays |
+| Changes requested | doesn't run; the agent is told what to change | stays, for the retry |
+| Rejected, or nobody answered in time | doesn't run; the agent is told why | `keep` *(default)*: stays. `destroy`: destroyed, and the agent is told not to use it again. `stop`: the run stops (job status `stopped`) and its desktops are destroyed |
 
 A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
 content. A VM backend for that is planned.
@@ -114,14 +129,10 @@ content. A VM backend for that is planned.
 
 These come in later slices of the design:
 
-- **Ending with the run.** In `swarmkit serve` a desktop lives until it is destroyed, its time limit
-  passes or the server exits, not when the run that created it ends. Keep `ttl_seconds` short.
-- **What a rejection does to the desktop** (`on_reject: keep | destroy | stop` in a profile). Today
-  a rejected call leaves the desktop as it was, which is `keep`.
 - **Approval gates per action.** Today a person can approve every call to the server: set
   `permission: strict` on it, or `permission_overrides: {desktop_type: strict}` for chosen tools,
   and each call waits in the review inbox with its arguments. Per-profile gates (`approve:` in a
-  profile) come with slice 3.
+  profile) come next.
 - **Numbered on-screen elements**, running commands, and reading or writing files.
 - **Watching a desktop live**, and the VM backend.
 

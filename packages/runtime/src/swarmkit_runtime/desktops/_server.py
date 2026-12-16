@@ -74,6 +74,21 @@ def _error(exc: Exception) -> Content:
     return [_text(f"ERROR: {exc}")]
 
 
+#: The ``_meta`` key the runtime sets on every call to a desktop server: the calling run.
+RUN_META_KEY = "swarmkit/run_id"
+
+
+def _calling_run() -> str:
+    """The run this call came from, or "" outside a request or when the caller sent none."""
+    try:
+        meta = server.get_context().request_context.meta
+    except (LookupError, ValueError, AttributeError):
+        return ""
+    extra = getattr(meta, "model_extra", None) or {}
+    value = extra.get(RUN_META_KEY, "")
+    return value if isinstance(value, str) else ""
+
+
 def _in_screen(desktop_id: str, x: int, y: int) -> None:
     p = _mgr().get(desktop_id).profile
     if not (0 <= x < p.width and 0 <= y < p.height):
@@ -92,7 +107,7 @@ async def desktop_create(profile: str) -> Content:
     """Start a new desktop from a profile (see desktop_profiles). Returns its id and a
     screenshot. It is destroyed when you call desktop_destroy, or at its time limit."""
     try:
-        d = await _mgr().create(profile)
+        d = await _mgr().create(profile, run_id=_calling_run())
         info = {
             "id": d.id,
             "profile": d.profile.id,
@@ -216,6 +231,30 @@ async def desktop_destroy(desktop_id: str) -> str:
         return f"Destroyed {desktop_id}."
     except DesktopError as exc:
         return f"ERROR: {exc}"
+
+
+# ---- lifecycle calls from the runtime (resumable-approvals.md §3, §5) ------------------------
+# Not agent actions: the runtime makes them, and no skill needs to offer them. If one is offered
+# anyway, an agent can do nothing with it that desktop_destroy doesn't already let it do.
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_rejected(desktop_id: str) -> str:
+    """Called by the SwarmKit runtime, not by agents: a call to this desktop was rejected or
+    expired. Applies the profile's on_reject and returns {"on_reject", "message"} as JSON."""
+    try:
+        action, message = await _mgr().rejected(desktop_id)
+    except DesktopError as exc:
+        action, message = "keep", f"ERROR: {exc}"
+    return json.dumps({"on_reject": action, "message": message})
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_end_run() -> str:
+    """Called by the SwarmKit runtime, not by agents: the calling run has ended. Destroys the
+    desktops it created."""
+    ended = await _mgr().end_run(_calling_run())
+    return f"Ended {len(ended)} desktop(s): {', '.join(ended)}" if ended else "No desktops ended."
 
 
 def run_server(workspace: Path) -> None:

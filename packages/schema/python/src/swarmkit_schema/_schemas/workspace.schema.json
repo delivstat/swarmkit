@@ -2138,6 +2138,15 @@
             }
           }
         },
+        "on_reject": {
+          "enum": [
+            "keep",
+            "destroy",
+            "stop"
+          ],
+          "default": "keep",
+          "description": "What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3."
+        },
         "network": {
           "enum": [
             "deny",

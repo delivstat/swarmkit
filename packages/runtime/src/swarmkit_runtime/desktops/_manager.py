@@ -55,6 +55,8 @@ L_EXPIRES = f"{LABEL}.expires"
 L_DEADLINE = f"{LABEL}.deadline"
 L_CREATED = f"{LABEL}.created"
 L_PROFILE = f"{LABEL}.profile"
+#: The run that created it, from the MCP call's ``_meta`` (resumable-approvals.md §5).
+L_RUN = f"{LABEL}.run"
 REAP_EVERY_S = 15.0
 #: A held desktop always has at least this long left, so it can't end between two reaper passes.
 HOLD_MARGIN_S = 4 * REAP_EVERY_S
@@ -75,6 +77,8 @@ class Desktop:
     adopted: bool = False
     #: When the last reaper pass found a person deciding about it; None when nobody was.
     held_since: float | None = None
+    #: The run that created it; "" when the call carried none (it then ends only by its limits).
+    run_id: str = ""
     _egress: AsyncExitStack = field(default_factory=AsyncExitStack, repr=False)
 
     def __post_init__(self) -> None:
@@ -152,7 +156,7 @@ class DesktopManager:
 
     # ---- lifecycle -------------------------------------------------------------------------
 
-    async def create(self, profile_id: str) -> Desktop:
+    async def create(self, profile_id: str, *, run_id: str = "") -> Desktop:
         profile = self.config.profiles.get(profile_id)
         if profile is None:
             known = ", ".join(sorted(self.config.profiles))
@@ -167,7 +171,7 @@ class DesktopManager:
                 )
             desktop_id = f"desk-{secrets.token_hex(4)}"
             now = self._clock()
-            desktop = Desktop(desktop_id, profile, now, now + profile.ttl_seconds)
+            desktop = Desktop(desktop_id, profile, now, now + profile.ttl_seconds, run_id=run_id)
             labels = {
                 LABEL: desktop_id,
                 L_WORKSPACE: self._workspace,
@@ -175,6 +179,7 @@ class DesktopManager:
                 L_CREATED: str(int(now)),
                 L_DEADLINE: str(int(desktop.deadline)),
                 L_PROFILE: profile.id,
+                **({L_RUN: run_id} if run_id else {}),
             }
             try:
                 image = await self.backend.prepare(profile)
@@ -240,6 +245,40 @@ class DesktopManager:
             return
         await self.backend.remove(desktop_id)
         await desktop._egress.aclose()
+
+    # ---- the run's lifecycle (resumable-approvals.md §3, §5) --------------------------------
+
+    async def end_run(self, run_id: str) -> list[str]:
+        """Destroy the desktops a run created: it completed, failed or was stopped."""
+        if not run_id:
+            return []
+        ended = [d.id for d in self.owned() if d.run_id == run_id]
+        for desktop_id in ended:
+            await self.destroy(desktop_id)
+        return ended
+
+    async def rejected(self, desktop_id: str) -> tuple[str, str]:
+        """A call to this desktop was rejected or expired: apply its profile's ``on_reject``.
+
+        Returns ``(on_reject, what the agent is told)``. ``stop`` destroys nothing here: the
+        runtime stops the run, and the run's end destroys its desktops.
+        """
+        desktop = self._desktops.get(desktop_id)
+        if desktop is None:
+            return "keep", ""
+        action = desktop.profile.on_reject
+        if action == "destroy":
+            await self.destroy(desktop_id)
+            return action, (
+                f"Desktop {desktop_id} was destroyed because the call was not approved "
+                f"(profile {desktop.profile.id}: on_reject: destroy). Don't use it again."
+            )
+        if action == "stop":
+            return action, (
+                f"The run stops because the call was not approved "
+                f"(profile {desktop.profile.id}: on_reject: stop)."
+            )
+        return "keep", ""
 
     # ---- holds -----------------------------------------------------------------------------
 
@@ -308,7 +347,13 @@ class DesktopManager:
         expires = min(float(deadline), now + max(clock.held_remaining, HOLD_MARGIN_S))
         await self.backend.set_clock(found.name, int(expires))  # kept no longer: clear the mark
         self._desktops[found.name] = Desktop(
-            found.name, profile, float(created), expires, float(deadline), adopted=True
+            found.name,
+            profile,
+            float(created),
+            expires,
+            float(deadline),
+            adopted=True,
+            run_id=found.labels.get(L_RUN, ""),
         )
         _logger.info("adopted desktop %s, kept for a parked run", found.name)
         return True

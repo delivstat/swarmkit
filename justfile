@@ -119,6 +119,10 @@ demo-resumable-approvals:
 demo-desktop-hold:
     uv run python packages/runtime/demos/desktop_hold.py
 
+# Desktops end with their run; a rejection does what the profile's on_reject says (#1165). Docker.
+demo-desktop-run-end:
+    uv run python packages/runtime/demos/desktop_run_end.py
+
 # Demo: disposable desktops over MCP: create, click, type, save, screenshot, destroy (needs docker).
 demo-desktop:
     uv run python packages/runtime/demos/desktop_server.py

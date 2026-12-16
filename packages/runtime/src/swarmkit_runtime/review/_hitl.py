@@ -58,6 +58,18 @@ class RunStoppedError(HITLDeferredError):
         )
 
 
+class RunStoppedByAnswerError(RunStoppedError):
+    """A person rejected a call to a desktop whose profile says ``on_reject: stop``.
+
+    A stop like any other (job status ``stopped``, desktops ended with the run), with the reason
+    the agent and the job's events show (resumable-approvals.md §3).
+    """
+
+    def __init__(self, run_id: str, agent_id: str, detail: str) -> None:
+        self.run_id = run_id
+        HITLDeferredError.__init__(self, agent_id, "stop", detail)
+
+
 def prompt_human_review(
     *,
     agent_id: str,

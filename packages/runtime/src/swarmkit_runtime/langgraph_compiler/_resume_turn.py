@@ -18,10 +18,12 @@ Then the turn's remaining calls run (each may itself park), and the tool loop ca
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
-from swarmkit_runtime.mcp._approvals import answer_text, resumed_answer
+from swarmkit_runtime.mcp._approvals import answer_status, answer_text, resumed_answer
+from swarmkit_runtime.mcp._governed import desktop_on_reject
 from swarmkit_runtime.model_providers import CompletionResponse, Usage
 from swarmkit_runtime.review import FileReviewQueue
 
@@ -31,6 +33,7 @@ from ._parked import ParkedTurn, ToolApprovalDeferredError, TurnParked
 from ._skill_executor import DENIED_MARK
 
 _log = logging.getLogger(__name__)
+_DESKTOP_ID = re.compile(r'"desktop_id":\s*"([^"]+)"')
 
 
 async def resume_parked_turn(
@@ -88,6 +91,20 @@ async def resume_parked_turn(
     else:
         # Not run, whatever the tier now says: a person said no, or nobody said yes.
         _granted, text = answer_text(item)
+        output = item.output if item is not None else {}
+        if output.get("provider") == "mcp":
+            # A desktop's on_reject (§3); may raise to stop the run. The stored arguments can be
+            # cut short, but the id comes first (keys are sorted), so a pattern still finds it.
+            found = _DESKTOP_ID.search(str(output.get("arguments", "")))
+            extra = await desktop_on_reject(
+                mcp_manager,
+                agent_id=agent_id,
+                server_id=str(output.get("server", "")),
+                tool_name=str(output.get("tool", "")),
+                desktop_id=found.group(1) if found else "",
+                status=answer_status(item),
+            )
+            text = f"{text} {extra}" if extra else text
         parked_results = [
             ToolCallResult(
                 tool_use_id=turn.parked.tool_use_id or "call_parked",

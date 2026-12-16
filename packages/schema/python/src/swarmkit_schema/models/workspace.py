@@ -1536,6 +1536,16 @@ class Limits1(BaseModel):
     )
 
 
+class OnReject(StrEnum):
+    """
+    What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3.
+    """
+
+    keep = "keep"
+    destroy = "destroy"
+    stop = "stop"
+
+
 class Network(StrEnum):
     """
     `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.
@@ -1586,6 +1596,10 @@ class DesktopProfile(BaseModel):
     )
     screen: Screen | None = None
     limits: Limits1 | None = None
+    on_reject: OnReject | None = Field(
+        "keep",
+        description="What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3.",
+    )
     network: Network | None = Field(
         "deny",
         description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.",

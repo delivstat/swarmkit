@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
 from swarmkit_runtime._run_scope import current_run_id
-from swarmkit_runtime.mcp._approvals import ToolCallRequest, ask_a_person
+from swarmkit_runtime.mcp._approvals import REJECTING, ToolCallRequest, ask_a_person
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.telemetry import record_governance_decision
 
@@ -122,6 +122,18 @@ async def check_mcp_permission(
             return False, decision.reason
         reason = decision.reason
     if permission == "strict":
+
+        async def _on_denied(status: str) -> str:
+            desktop_id = (arguments or {}).get("desktop_id")
+            return await desktop_on_reject(
+                mcp_manager,
+                agent_id=agent_id,
+                server_id=server_id,
+                tool_name=tool_name,
+                desktop_id=desktop_id if isinstance(desktop_id, str) else "",
+                status=status,
+            )
+
         return await ask_a_person(
             getattr(mcp_manager, "approvals", None),
             governance,
@@ -134,8 +146,37 @@ async def check_mcp_permission(
                 arguments=arguments,
             ),
             scope="mcp:call",
+            on_denied=_on_denied,
         )
     return True, reason
+
+
+async def desktop_on_reject(
+    mcp_manager: MCPClientManager | None,
+    *,
+    agent_id: str,
+    server_id: str,
+    tool_name: str,
+    desktop_id: str,
+    status: str,
+) -> str:
+    """After a rejected or expired call to a desktop, apply its profile's ``on_reject``.
+
+    Returns what the agent is told besides the refusal ("" for ``keep`` and for anything that
+    isn't a desktop call). ``stop`` raises :class:`RunStoppedByAnswerError`: the run stops, and
+    its end destroys its desktops (resumable-approvals.md §3).
+    """
+    if status not in REJECTING or not tool_name.startswith("desktop_") or not desktop_id:
+        return ""
+    rejected = getattr(mcp_manager, "desktop_rejected", None)
+    if rejected is None:
+        return ""
+    action, message = await rejected(server_id, desktop_id)
+    if action == "stop":
+        from swarmkit_runtime.review._hitl import RunStoppedByAnswerError  # noqa: PLC0415
+
+        raise RunStoppedByAnswerError(current_run_id() or "", agent_id, message)
+    return str(message)
 
 
 async def governed_mcp_call(
@@ -182,4 +223,4 @@ async def governed_mcp_call(
     return response
 
 
-__all__ = ["MCPCallDenied", "check_mcp_permission", "governed_mcp_call"]
+__all__ = ["MCPCallDenied", "check_mcp_permission", "desktop_on_reject", "governed_mcp_call"]

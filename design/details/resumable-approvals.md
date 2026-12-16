@@ -1,6 +1,6 @@
 ---
 title: Resumable approvals, and what a reviewer's answer does to the flow
-status: slice 2 and the hold half of slice 3 shipped (runtime 1.276.0); `on_reject`, run-end and slice 4 to come
+status: slices 2 and 3 shipped (runtime 1.276.0); slice 4 to come
 issue: "#1165"
 ---
 
@@ -196,6 +196,21 @@ the inbox is the record of what's awaited. The runtime doesn't have to tell it a
   `desktop.run_ended`. A completed, failed or stopped run ends its desktops; a **deferred** run
   doesn't, since it's coming back.
 
+*As built (runtime 1.276.0), §3 and §5:*
+
+- **The run travels only to desktop servers.** The MCP client adds `_meta: {"swarmkit/run_id": …}`
+  only to a server that offers `desktop_end_run`; every other server's calls are unchanged.
+- **The two lifecycle calls are tools** (`desktop_rejected`, `desktop_end_run`), described as the
+  runtime's. `desktop_end_run` takes no arguments and ends the *calling* run's desktops, so if a
+  workspace did offer it to an agent, the agent could only do what `desktop_destroy` already lets
+  it. Neither needs a skill.
+- **`stop` is a `RunStoppedError`** (`RunStoppedByAnswerError`, carrying the reason), so serve and
+  the CLI report `stopped` with no new handling, and a stop counts as an ending: the run's
+  desktops are destroyed. The server's `desktop_rejected` destroys nothing for `stop`; the run's
+  end does.
+- **`on_reject` applies to `rejected` and `expired` only**, inline and on resume. Ending is called
+  before the servers close, so it also runs under `serve` and chat, where they outlive the run.
+
 ### 6. Per-profile approvals
 
 A profile's `approve: [type, key, click, …]` marks those tools `strict` for desktops of that profile,
@@ -218,8 +233,8 @@ mechanism: the server reports the profile's tools as needing approval, and the c
 1. **This note.**
 2. **Park and resume** (§1–§3, without the desktop parts): the parked turn, re-entry, the answers
    and their messages, `request-changes`, serve auto-resume, `approvals` in the schema.
-3. **Desktops:** the guest's expiry file, holds, adoption and `hold_seconds` (§4, shipped), then
-   `on_reject` and run-end cleanup (§3, §5).
+3. **Desktops:** the guest's expiry file, holds, adoption and `hold_seconds` (§4), then
+   `on_reject` and run-end cleanup (§3, §5). Shipped.
 4. **Per-profile `approve`** (§6), audit events for desktop actions, and screenshots through
    `ArtifactService`.
 

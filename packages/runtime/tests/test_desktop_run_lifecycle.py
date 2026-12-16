@@ -1,0 +1,323 @@
+"""What a rejection does to a desktop, and desktops ending with their run.
+
+Design: design/details/resumable-approvals.md §3 (``on_reject``) and §5 (ending with the run).
+The desktop server's own side is in ``test_desktops.py``; this file is the runtime's side:
+
+- a call to a desktop server carries the run in ``_meta``; a call to any other server doesn't;
+- a rejected or expired call to a desktop applies its profile's ``on_reject``: ``destroy`` adds
+  what happened to what the agent is told, ``stop`` stops the run; a change request doesn't;
+- a run that ends (completes, fails, stops) ends its desktops; a run that parks doesn't.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from swarmkit_runtime._run_scope import reset_current_run_id, set_current_run_id
+from swarmkit_runtime._workspace_runtime import WorkspaceRuntime
+from swarmkit_runtime.langgraph_compiler._parked import ToolApprovalDeferredError
+from swarmkit_runtime.mcp._client import DESKTOP_END_RUN, MCPClientManager
+from swarmkit_runtime.model_providers import CompletionResponse, ContentBlock, Message, Usage
+from swarmkit_runtime.review import FileReviewQueue
+from swarmkit_runtime.review._hitl import RunStoppedError
+
+_WS = """apiVersion: swarmkit/v1
+kind: Workspace
+metadata: {{id: desk-life, name: Desk life}}
+governance: {{provider: mock}}
+memory: {{enabled: false}}
+approvals: {{inline_wait_seconds: 0, park: {park}}}
+mcp_servers:
+  - id: desktops
+    transport: stdio
+    command: ["python3", "-c", "pass"]
+    permission: strict
+"""
+_SKILL = """apiVersion: swarmkit/v1
+kind: Skill
+metadata: {{id: {id}, name: {id}, description: A desktop tool for the test.}}
+category: capability
+implementation: {{type: mcp_tool, server: desktops, tool: {tool}}}
+provenance: {{authored_by: human, version: 1.0.0}}
+"""
+_TOPO = """apiVersion: swarmkit/v1
+kind: Topology
+metadata: {name: desk, version: 0.1.0}
+agents:
+  root:
+    id: clicker
+    role: root
+    model: {provider: mock, name: m}
+    prompt: {system: click}
+    skills: [desktop-click]
+"""
+
+
+class _Desktops:
+    """A desktop server as the runtime sees it: strict clicks, a fixed on_reject, a record."""
+
+    def __init__(self, on_reject: str = "keep") -> None:
+        self.on_reject = on_reject
+        self.calls: list[str] = []
+        self.rejected: list[tuple[str, str]] = []
+        self.ended: list[str] = []
+        self._cache_hits = 0
+        self._cache_misses = 0
+
+    def get_cached_result(self, *args: Any, **kwargs: Any) -> Any:
+        return None
+
+    def cache_result(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    def get_permission(self, server_id: str, tool_name: str) -> str:
+        return "strict"
+
+    def get_effects(self, server_id: str, tool_name: str) -> str:
+        return "write"
+
+    def get_tool_input_schema(self, server_id: str, tool_name: str) -> dict[str, Any]:
+        return {"type": "object"}
+
+    def get_server_cwd(self, server_id: str) -> str | None:
+        return None
+
+    async def start_required(self, required: set[str]) -> None:
+        return None
+
+    async def close_all(self) -> None:
+        return None
+
+    async def call_tool(self, server_id: str, tool_name: str, arguments: dict[str, Any]) -> Any:
+        self.calls.append(tool_name)
+        text = SimpleNamespace(type="text", text=f"{tool_name} ok")
+        meta = SimpleNamespace(source=f"{server_id}/{tool_name}", duration_ms=1)
+        return SimpleNamespace(data=SimpleNamespace(content=[text], isError=False), metadata=meta)
+
+    async def desktop_rejected(self, server_id: str, desktop_id: str) -> tuple[str, str]:
+        self.rejected.append((server_id, desktop_id))
+        if self.on_reject == "destroy":
+            return "destroy", f"Desktop {desktop_id} was destroyed. Don't use it again."
+        if self.on_reject == "stop":
+            return "stop", "The run stops because the call was not approved."
+        return "keep", ""
+
+    async def end_run_desktops(self, run_id: str) -> None:
+        self.ended.append(run_id)
+
+
+class _Scripted:
+    provider_id = "mock"
+
+    def __init__(self, *responses: CompletionResponse) -> None:
+        self._script = list(responses)
+        self.requests: list[Any] = []
+
+    def supports(self, model: str) -> bool:
+        return True
+
+    async def complete(self, request: Any) -> CompletionResponse:
+        self.requests.append(request)
+        if self._script:
+            return self._script.pop(0)
+        return CompletionResponse(
+            content=(ContentBlock(type="text", text="done"),),
+            stop_reason="end_turn",
+            usage=Usage(input_tokens=1, output_tokens=1),
+        )
+
+
+def _click() -> CompletionResponse:
+    block = ContentBlock(
+        type="tool_use",
+        tool_name="desktop-click",
+        tool_input={"desktop_id": "desk-0a1b2c3d", "x": 10, "y": 20},
+        tool_use_id="t0",
+    )
+    return CompletionResponse(
+        content=(block,), stop_reason="tool_use", usage=Usage(input_tokens=1, output_tokens=1)
+    )
+
+
+def _runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    on_reject: str = "keep",
+    park: bool = True,
+) -> tuple[Any, _Desktops, _Scripted, Path]:
+    monkeypatch.setenv("SWARMKIT_PROVIDER", "mock")
+    monkeypatch.setenv("SWARMKIT_QUIET", "1")
+    ws = tmp_path / "ws"
+    (ws / "skills").mkdir(parents=True)
+    (ws / "topologies").mkdir()
+    (ws / "workspace.yaml").write_text(_WS.format(park=str(park).lower()))
+    (ws / "skills" / "desktop-click.yaml").write_text(
+        _SKILL.format(id="desktop-click", tool="desktop_click")
+    )
+    (ws / "topologies" / "desk.yaml").write_text(_TOPO)
+    rt = WorkspaceRuntime.from_workspace_path(ws)
+    desktops = _Desktops(on_reject)
+    rt._mcp_manager = desktops  # type: ignore[assignment]
+    model = _Scripted(_click())
+    registry = rt._provider_registry
+    for key in list(getattr(registry, "_providers", {})):
+        registry._providers[key] = model
+    return rt, desktops, model, ws
+
+
+def _seen(model: _Scripted) -> str:
+    last: Message = model.requests[-1].messages[-1]
+    assert not isinstance(last.content, str)
+    return " ".join(str(b.tool_result) for b in last.content if b.type == "tool_result")
+
+
+async def _park(rt: Any, ws: Path) -> str:
+    with pytest.raises(ToolApprovalDeferredError) as parked:
+        await rt.run("desk", "Click it", thread_id="run-1")
+    return parked.value.review_id
+
+
+# ---- on_reject (§3) ------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_call_destroys_the_desktop_when_the_profile_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt, desktops, model, ws = _runtime(tmp_path, monkeypatch, on_reject="destroy")
+    review_id = await _park(rt, ws)
+    assert desktops.ended == []  # parked: its desktops wait with it
+
+    FileReviewQueue(ws).resolve(review_id, "rejected", "not that button")
+    await rt.resume("desk", "run-1")
+
+    assert desktops.calls == []  # the click never ran
+    assert desktops.rejected == [("desktops", "desk-0a1b2c3d")]
+    seen = _seen(model)
+    assert 'rejected this call: "not that button"' in seen
+    assert "Desktop desk-0a1b2c3d was destroyed. Don't use it again." in seen
+    assert desktops.ended == ["run-1"]  # the resumed run completed: its desktops end
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_call_stops_the_run_when_the_profile_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt, desktops, _model, ws = _runtime(tmp_path, monkeypatch, on_reject="stop")
+    review_id = await _park(rt, ws)
+
+    FileReviewQueue(ws).resolve(review_id, "rejected", "this whole task is off")
+    with pytest.raises(RunStoppedError) as stopped:
+        await rt.resume("desk", "run-1")
+
+    assert "The run stops" in stopped.value.reason
+    assert desktops.calls == []
+    assert desktops.ended == ["run-1"]  # a stop is an ending: its desktops are destroyed
+
+
+@pytest.mark.asyncio
+async def test_a_change_request_keeps_the_desktop_for_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt, desktops, model, ws = _runtime(tmp_path, monkeypatch, on_reject="destroy")
+    review_id = await _park(rt, ws)
+
+    FileReviewQueue(ws).request_changes(review_id, "click Save, not Cancel")
+    await rt.resume("desk", "run-1")
+
+    assert desktops.rejected == []  # on_reject isn't asked: the agent retries on the same desktop
+    assert 'asked for changes: "click Save, not Cancel"' in _seen(model)
+
+
+@pytest.mark.asyncio
+async def test_an_expired_call_applies_on_reject_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Parking off: nobody answers within the inline wait, so the call expires in place.
+    rt, desktops, model, _ws = _runtime(tmp_path, monkeypatch, on_reject="destroy", park=False)
+    await rt.run("desk", "Click it", thread_id="run-2")
+
+    assert desktops.rejected == [("desktops", "desk-0a1b2c3d")]
+    seen = _seen(model)
+    assert "the request expired" in seen
+    assert "was destroyed" in seen
+    assert desktops.ended == ["run-2"]
+
+
+@pytest.mark.asyncio
+async def test_keep_says_nothing_more(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rt, desktops, model, ws = _runtime(tmp_path, monkeypatch, on_reject="keep")
+    review_id = await _park(rt, ws)
+    FileReviewQueue(ws).resolve(review_id, "rejected", "no")
+    await rt.resume("desk", "run-1")
+    assert desktops.rejected == [("desktops", "desk-0a1b2c3d")]
+    assert "destroyed" not in _seen(model) and "stops" not in _seen(model)
+
+
+# ---- the run id on the wire (§5) -----------------------------------------------------------
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.metas: list[Any] = []
+
+    async def call_tool(
+        self, name: str, arguments: Any = None, *, meta: dict[str, Any] | None = None
+    ) -> Any:
+        self.metas.append(meta)
+        text = SimpleNamespace(
+            type="text", text=json.dumps({"on_reject": "destroy", "message": "gone"})
+        )
+        return SimpleNamespace(content=[text], isError=False)
+
+
+def _client(*, desktop: bool) -> tuple[MCPClientManager, _Session]:
+    manager = MCPClientManager()
+    session = _Session()
+    tools: dict[str, dict[str, Any]] = {"desktop_click": {}}
+    if desktop:
+        tools[DESKTOP_END_RUN] = {}
+    manager._tool_schemas["srv"] = tools
+    manager._sessions["srv"] = session  # type: ignore[assignment]
+
+    async def _get(server_id: str) -> Any:
+        return session
+
+    manager.get_session = _get  # type: ignore[method-assign]
+    return manager, session
+
+
+@pytest.mark.asyncio
+async def test_only_a_desktop_server_is_told_the_run() -> None:
+    token = set_current_run_id("run-9")
+    try:
+        desk, desk_session = _client(desktop=True)
+        await desk.call_tool("srv", "desktop_click", {})
+        other, other_session = _client(desktop=False)
+        await other.call_tool("srv", "desktop_click", {})
+    finally:
+        reset_current_run_id(token)
+    assert desk_session.metas == [{"swarmkit/run_id": "run-9"}]
+    assert other_session.metas == [None]  # nothing changes for any other server
+
+
+@pytest.mark.asyncio
+async def test_ending_a_run_calls_each_running_desktop_server_with_that_run() -> None:
+    manager, session = _client(desktop=True)
+    await manager.end_run_desktops("run-3")
+    assert session.metas == [{"swarmkit/run_id": "run-3"}]
+    await manager.end_run_desktops("")  # no run: nothing to end
+    assert len(session.metas) == 1
+
+
+@pytest.mark.asyncio
+async def test_on_reject_is_read_from_the_server() -> None:
+    manager, _session = _client(desktop=True)
+    assert await manager.desktop_rejected("srv", "desk-1") == ("destroy", "gone")
+    plain, _ = _client(desktop=False)
+    assert await plain.desktop_rejected("srv", "desk-1") == ("keep", "")

@@ -70,6 +70,18 @@ class ApprovalOutcome:
     #: "operator", "timeout", or "resumed" (an answer given while the run was parked).
     responder: str
     reason: str = ""
+    #: The answer: "approved", "rejected", "changes-requested", or "expired" (nobody answered).
+    status: str = ""
+
+
+def answer_status(item: ReviewItem | None) -> str:
+    """The answer :func:`answer_text` put into words: an unanswered item is ``expired``."""
+    return "expired" if item is None or item.status == "pending" else item.status
+
+
+#: Answers after which a desktop profile's ``on_reject`` applies. A change request keeps the
+#: desktop for the retry (resumable-approvals.md §3).
+REJECTING = frozenset({"rejected", "expired"})
 
 
 class ApprovalPending(Exception):
@@ -233,11 +245,14 @@ async def ask_a_person(
     call: ToolCallRequest,
     *,
     scope: str,
+    on_denied: Callable[[str], Awaitable[str]] | None = None,
 ) -> tuple[bool, str]:
     """`strict`: a person approves this one call, or it doesn't run. No approver is a denial.
 
     Shared by the MCP, command and agent paths, each after its own policy check allowed the call
-    (so a resumed call is policy-checked again before its stored answer is used).
+    (so a resumed call is policy-checked again before its stored answer is used). ``on_denied``
+    gets the answer's status when a person said no or nobody answered, and returns text added to
+    what the agent is told (a desktop's ``on_reject``); it may raise to stop the run.
     """
     resumed = _resumed_answer.get()
     # Only the call the person answered may use the answer; anything else asks as usual.
@@ -258,6 +273,8 @@ async def ask_a_person(
         )
         record_governance_decision(decision="allow" if granted else "deny", scope=scope)
         _keep_note(granted, reason)
+        if not granted and on_denied is not None:
+            reason = _joined(reason, await on_denied(answer_status(resumed)))
         return granted, reason
     approvals = approvals or current_approvals()
     if approvals is None:
@@ -270,7 +287,14 @@ async def ask_a_person(
     outcome = await approvals.request(call, governance)
     record_governance_decision(decision="allow" if outcome.granted else "deny", scope=scope)
     _keep_note(outcome.granted, outcome.reason)
-    return outcome.granted, outcome.reason
+    reason = outcome.reason
+    if not outcome.granted and on_denied is not None and outcome.status:
+        reason = _joined(reason, await on_denied(outcome.status))
+    return outcome.granted, reason
+
+
+def _joined(reason: str, extra: str) -> str:
+    return f"{reason} {extra}" if extra else reason
 
 
 def _shown(arguments: Mapping[str, Any] | None) -> str:
@@ -346,7 +370,9 @@ class InboxToolApprovals:
             current = self._queue.get(item.id)
             if current is not None and current.status != "pending":
                 granted, reason = answer_text(current)
-                return await self._finish(governance, call, item.id, granted, "operator", reason)
+                return await self._finish(
+                    governance, call, item.id, granted, "operator", reason, current.status
+                )
             if self._clock() - start >= wait:
                 break
             await self._sleep(self._poll)
@@ -354,7 +380,7 @@ class InboxToolApprovals:
             await _audit(governance, f"{call.provider}.approval_parked", call.agent_id, payload)
             raise ApprovalPending(item.id, call)
         _granted, reason = answer_text(None, waited_seconds=wait)
-        return await self._finish(governance, call, item.id, False, "timeout", reason)
+        return await self._finish(governance, call, item.id, False, "timeout", reason, "expired")
 
     async def _finish(
         self,
@@ -364,6 +390,7 @@ class InboxToolApprovals:
         granted: bool,
         responder: str,
         reason: str,
+        status: str,
     ) -> ApprovalOutcome:
         await _audit(
             governance,
@@ -378,7 +405,7 @@ class InboxToolApprovals:
                 "scope": "this-call-only",
             },
         )
-        return ApprovalOutcome(granted, responder, reason)
+        return ApprovalOutcome(granted, responder, reason, status)
 
 
 async def _audit(

@@ -41,6 +41,7 @@ from mcp.types import CallToolResult
 from swarmkit_schema.models.workspace import McpServer
 
 from swarmkit_runtime._principal import current_principal
+from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.mcp._credentials import resolve_env, resolve_headers
 from swarmkit_runtime.mcp._sdk_compat import tool_input_schema, tool_read_only_hint
 
@@ -668,6 +669,8 @@ class MCPClientManager:
         server_id: str,
         tool_name: str,
         arguments: dict[str, Any] | None = None,
+        *,
+        run_meta: str | None = None,
     ) -> ToolResponse:
         """Call a tool on the named MCP server.
 
@@ -680,8 +683,17 @@ class MCPClientManager:
         # Bounded: a wedged MCP server must not hang the whole run indefinitely (model calls
         # already have with_retry timeouts; MCP tool calls had none). Tunable via env.
         timeout = float(os.environ.get("SWARMKIT_MCP_TIMEOUT", "120"))
+        # A desktop server is told which run is calling, so a run's desktops end with it
+        # (resumable-approvals.md §5). Other servers get no _meta: nothing changes for them.
+        run_id = run_meta if run_meta is not None else current_run_id()
+        meta = {DESKTOP_RUN_META: run_id} if run_id and self.is_desktop_server(server_id) else None
         try:
-            result = await asyncio.wait_for(session.call_tool(tool_name, arguments), timeout)
+            call = (
+                session.call_tool(tool_name, arguments, meta=meta)
+                if meta
+                else session.call_tool(tool_name, arguments)
+            )
+            result = await asyncio.wait_for(call, timeout)
         except TimeoutError as exc:
             raise RuntimeError(
                 f"MCP tool '{server_id}:{tool_name}' timed out after {timeout:.0f}s"
@@ -695,6 +707,38 @@ class MCPClientManager:
             server_id=server_id,
         )
         return ToolResponse(data=result, metadata=metadata)
+
+    def is_desktop_server(self, server_id: str) -> bool:
+        """A ``swarmkit desktop-server``: it offers the runtime's lifecycle call."""
+        return DESKTOP_END_RUN in self._tool_schemas.get(server_id, {})
+
+    async def end_run_desktops(self, run_id: str) -> None:
+        """A run completed, failed or was stopped: each running desktop server destroys the
+        desktops that run created. Never raises: a run's ending must not fail on cleanup, and the
+        desktops' own time limits are the backstop."""
+        if not run_id:
+            return
+        for server_id in [s for s in self._tool_schemas if s in self._sessions]:
+            if not self.is_desktop_server(server_id):
+                continue
+            try:
+                await self.call_tool(server_id, DESKTOP_END_RUN, {}, run_meta=run_id)
+            except Exception:  # cleanup only; logged, never raised
+                _logger.warning("could not end run %s's desktops on %s", run_id, server_id)
+
+    async def desktop_rejected(self, server_id: str, desktop_id: str) -> tuple[str, str]:
+        """Apply a desktop profile's ``on_reject``; ``(on_reject, message)``, keep on any error."""
+        if not self.is_desktop_server(server_id) or server_id not in self._sessions:
+            return "keep", ""
+        try:
+            response = await self.call_tool(server_id, DESKTOP_REJECTED, {"desktop_id": desktop_id})
+            blocks = getattr(response.data, "content", None) or []
+            raw = next((getattr(b, "text", "") for b in blocks if getattr(b, "text", "")), "")
+            parsed = _json.loads(raw)
+            return str(parsed.get("on_reject", "keep")), str(parsed.get("message", ""))
+        except Exception:  # an unreadable answer keeps the desktop: the agent can still act
+            _logger.warning("could not apply on_reject to %s on %s", desktop_id, server_id)
+            return "keep", ""
 
     async def list_tools(self, server_id: str) -> list[dict[str, Any]]:
         """List available tools on a server."""
@@ -816,6 +860,12 @@ def _idle_ttl_s() -> int:
     """Seconds a per-user session may sit unused before it is closed. 0 disables the sweep."""
     return _int_env("SWARMKIT_PER_USER_SESSION_IDLE_S", 900)
 
+
+#: The desktop server's lifecycle calls and the ``_meta`` key carrying the run
+#: (``swarmkit_runtime.desktops._server``; resumable-approvals.md §3, §5).
+DESKTOP_END_RUN = "desktop_end_run"
+DESKTOP_REJECTED = "desktop_rejected"
+DESKTOP_RUN_META = "swarmkit/run_id"
 
 _logger = logging.getLogger(__name__)
 

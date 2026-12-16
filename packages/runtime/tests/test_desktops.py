@@ -7,6 +7,7 @@ when ``SWARMKIT_E2E=1``.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import socket
@@ -32,6 +33,7 @@ from swarmkit_runtime.desktops._manager import (
     L_DEADLINE,
     L_EXPIRES,
     L_OWNER,
+    L_RUN,
     L_WORKSPACE,
     DesktopError,
     DesktopManager,
@@ -357,6 +359,7 @@ class TestTools:
         assert set(tools) - reads == {
             "desktop_create", "desktop_click", "desktop_type", "desktop_key",
             "desktop_scroll", "desktop_destroy",
+            "desktop_rejected", "desktop_end_run",  # the runtime's lifecycle calls
         }  # fmt: skip
 
     async def test_create_returns_the_id_and_a_screenshot(self, served: Any) -> None:
@@ -704,3 +707,67 @@ def test_awaited_desktops_reads_pending_desktop_calls(tmp_path: Path) -> None:
     queue.submit(item("d", "desktop_key", '{"desktop_id": "desk-22222222", "keys": "Return"}'))
     queue.resolve("d", "approved")  # answered: nobody is deciding any more
     assert awaited_desktops(tmp_path) == {"desk-0a1b2c3d", "desk-deadbeef"}
+
+
+# ---- the run's lifecycle (resumable-approvals.md §3, §5) --------------------------------------
+
+_ON_REJECT = """
+desktops:
+  profiles:
+    - {id: keep-desk, description: K., image: {packages: [mousepad]}}
+    - {id: gone-desk, description: D., image: {packages: [mousepad]}, on_reject: destroy}
+    - {id: stop-desk, description: S., image: {packages: [mousepad]}, on_reject: stop}
+"""
+
+
+@pytest.mark.asyncio
+class TestRunLifecycle:
+    async def test_a_desktop_is_labelled_with_its_run(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path)
+        d = await m.create("editor-desk", run_id="run-1")
+        assert backend.containers[d.id][L_RUN] == "run-1"
+        assert d.run_id == "run-1"
+
+    async def test_ending_a_run_ends_only_its_desktops(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path)
+        mine = await m.create("editor-desk", run_id="run-1")
+        other = await m.create("editor-desk", run_id="run-2")
+        assert await m.end_run("run-1") == [mine.id]
+        assert mine.id not in backend.containers and other.id in backend.containers
+        assert await m.end_run("") == []  # a call that carried no run ends nothing
+
+    async def test_on_reject_keep_destroy_and_stop(self, tmp_path: Path) -> None:
+        m, backend, _ = _manager(tmp_path, _ON_REJECT)
+        kept = await m.create("keep-desk")
+        gone = await m.create("gone-desk")
+        assert await m.rejected(kept.id) == ("keep", "")
+        assert kept.id in backend.containers
+
+        action, message = await m.rejected(gone.id)
+        assert action == "destroy" and "Don't use it again" in message
+        assert gone.id not in backend.containers
+        assert await m.rejected(gone.id) == ("keep", "")  # already gone: nothing to do
+
+        stop = await m.create("stop-desk")
+        action, message = await m.rejected(stop.id)
+        # The runtime stops the run; the run's end destroys the desktop, not this call.
+        assert action == "stop" and "The run stops" in message
+        assert stop.id in backend.containers
+
+    async def test_the_server_reads_the_run_from_the_calls_meta(
+        self, served: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _m, backend = served
+        monkeypatch.setattr(srv, "_calling_run", lambda: "run-7")
+        out = await srv.desktop_create("editor-desk")
+        desk = json.loads(out[0].text)["id"]
+        assert backend.containers[desk][L_RUN] == "run-7"
+        assert "Ended 1 desktop(s)" in await srv.desktop_end_run()
+        assert desk not in backend.containers
+        assert json.loads(await srv.desktop_rejected("desk-nope")) == {
+            "on_reject": "keep",
+            "message": "",
+        }
+
+    async def test_outside_a_request_there_is_no_run(self) -> None:
+        assert srv._calling_run() == ""
