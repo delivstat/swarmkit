@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from swarmkit_runtime._run_scope import current_labels, current_run_id
 from swarmkit_runtime.mcp._sdk_compat import build_low_level_server, tool_input_schema
 from swarmkit_runtime.prerequisites import Requires
+from swarmkit_runtime.skills._pinned import schema_without_pinned, with_pinned
 
 from ._governed import MCPCallDenied, governed_mcp_call
 
@@ -80,6 +81,10 @@ class GatewayTool:
     #: are known at once — deriving it at dispatch would mean rebuilding it per call from data the
     #: registration no longer has.
     skill_id: str = ""
+    #: The skill's pinned arguments (desktop-stacks.md §2): applied over every call, and absent
+    #: from `input_schema`. A tool with pins is exposed under its skill's name, since two skills
+    #: pinning the same tool differently are two different grants.
+    pinned: dict[str, Any] = field(default_factory=dict)
     #: For a tool backed by an `agent` skill rather than an MCP tool: the resolved skill. The call
     #: then goes to `execute_agent_skill`, not to an MCP server; `server_id` is the literal
     #: ``"agent"`` and `tool_name` the skill id, so the flat name reads `agent__<skill>`.
@@ -154,16 +159,19 @@ class GatewayHandle:
 
 
 def build_gateway_tools(
-    granted: Iterable[tuple[str, str, str, str]], mcp_manager: MCPClientManager
+    granted: Iterable[tuple[str, ...] | tuple[str, str, str, str, dict[str, Any]]],
+    mcp_manager: MCPClientManager,
 ) -> list[GatewayTool]:
     """Build the gateway's tool surface from the agent's granted ``(server_id, tool_name,
     description, skill_id)`` grants — the input schema comes from the manager's pre-fetched cache.
     Deduped by flat name, sorted for a stable surface."""
     seen: dict[str, GatewayTool] = {}
-    for server_id, tool_name, description, skill_id in granted:
+    for grant in granted:
+        server_id, tool_name, description, skill_id = (str(g) for g in grant[:4])
+        pinned = dict(grant[4]) if len(grant) > 4 and isinstance(grant[4], dict) else {}
         if not server_id or not tool_name:
             continue
-        flat = f"{server_id}{_NAME_SEP}{tool_name}"
+        flat = f"{server_id}{_NAME_SEP}{skill_id if pinned else tool_name}"
         if flat in seen:
             continue
         seen[flat] = GatewayTool(
@@ -171,10 +179,12 @@ def build_gateway_tools(
             server_id=server_id,
             tool_name=tool_name,
             description=description or f"{tool_name} on {server_id}",
-            input_schema=(
-                mcp_manager.get_tool_input_schema(server_id, tool_name) or {"type": "object"}
+            input_schema=schema_without_pinned(
+                mcp_manager.get_tool_input_schema(server_id, tool_name) or {"type": "object"},
+                pinned,
             ),
             skill_id=skill_id,
+            pinned=pinned,
         )
     return [seen[k] for k in sorted(seen)]
 
@@ -287,6 +297,9 @@ class _Registration:
             # governance signal, and it reached the model as ordinary text.
             await self._audit(name, arguments, "unknown tool", decision="deny", started=started)
             return [TextContent(type="text", text=f"unknown tool: {name}")]
+        # Pinned arguments win, and from here on everything (policy, the call, the audit) sees
+        # the set the call actually runs with (desktop-stacks.md §2).
+        arguments = with_pinned(arguments, tool.pinned)
         if tool.agent_skill is not None:
             text = await self._call_agent(tool, arguments)
             from swarmkit_runtime.langgraph_compiler._skill_executor import (  # noqa: PLC0415

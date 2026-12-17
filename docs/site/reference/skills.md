@@ -55,6 +55,30 @@ defaults:
 
 The runtime discovers the server's tools via MCP protocol at startup and forwards the tool schema to the LLM so it knows the correct parameter names.
 
+### Pinning arguments (`implementation.arguments`)
+
+A skill can fix some of its tool's arguments, so the model can use the tool only the way the skill
+was granted for:
+
+```yaml
+implementation:
+  type: mcp_tool
+  server: notes
+  tool: write_note
+  arguments:            # pinned
+    folder: drafts
+```
+
+- **They win.** A pinned argument is merged into every call, over whatever the model sent.
+- **The model isn't asked for them.** They're removed from the input schema the model sees.
+- **They're recorded.** Policy, approvals and the audit see the arguments the call actually ran
+  with, pinned ones included.
+- **Different pins are different skills.** Two skills can pin one tool differently, such as
+  `write-draft` pinned to `drafts` and `write-archive` pinned to `archive`, and an agent can be
+  granted either or both. A harness agent sees each as its own gateway tool, named after the skill.
+
+Pinned arguments were accepted by the schema since 1.2.48 but applied only from runtime 1.277.0.
+
 ### Common public MCP servers
 
 | Server | npm package | Use case |

@@ -122,6 +122,11 @@ skill schema for `mcp_tool` since 1.2.48, but the runtime never applies it. Slic
 That's useful well beyond desktops: a search skill pinned to one index, or a file skill pinned to
 one folder.
 
+*As built (runtime 1.277.0):* applied on the model path and the harness gateway. A pinned skill
+is exposed on the gateway under its own id (`<server>__<skill>`), so two skills pinning one tool
+differently stay two tools. `skill.executed` records the merged arguments on both paths; recording
+the model's alone would have shown a value the call never used.
+
 ### What a stack file may hold
 
 An ordinary compose file. The desktop server owns one service in it, the one `desktop:` names:

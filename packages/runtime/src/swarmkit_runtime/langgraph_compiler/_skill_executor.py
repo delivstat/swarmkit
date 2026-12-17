@@ -30,6 +30,7 @@ from swarmkit_runtime.model_providers._registry import ModelProviderProtocol
 from swarmkit_runtime.prerequisites import Requires
 from swarmkit_runtime.review import FileReviewQueue
 from swarmkit_runtime.skills import ResolvedSkill, impl_get
+from swarmkit_runtime.skills._pinned import pinned_arguments, with_pinned
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -329,6 +330,9 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         arguments: dict[str, Any] = json.loads(input_text) if is_json else {"input": input_text}
     except (json.JSONDecodeError, TypeError):
         arguments = {"input": input_text}
+    # The skill's pinned arguments win over the model's (desktop-stacks.md §2), and everything
+    # downstream (policy, approval, audit, the call) sees the merged set.
+    arguments = with_pinned(arguments, pinned_arguments(impl))
     allowed, reason = await check_mcp_permission(
         mcp_manager,
         governance,

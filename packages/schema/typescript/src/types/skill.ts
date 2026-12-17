@@ -92,6 +92,11 @@ export interface Iam {
 }
 
 export interface Implementation {
+    /**
+     * Pinned arguments: merged into every call to the tool and winning over the model's values,
+     * removed from the input schema the model sees, and recorded in the audit like any other
+     * input.
+     */
     arguments?: { [key: string]: any };
     server?:    string;
     tool?:      string;

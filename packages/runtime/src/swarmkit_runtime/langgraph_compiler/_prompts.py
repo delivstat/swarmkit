@@ -18,6 +18,7 @@ from swarmkit_runtime.attachments import RENDERABLE_MEDIA_TYPES, AttachmentError
 from swarmkit_runtime.model_providers import CompletionRequest, Message, ToolSpec
 from swarmkit_runtime.model_providers._types import ContentBlock
 from swarmkit_runtime.resolver import ResolvedAgent
+from swarmkit_runtime.skills._pinned import pinned_arguments, schema_without_pinned
 
 from ._run_context import run_state_dir
 from ._sentinels import is_delegated, is_task_plan_status
@@ -723,7 +724,11 @@ def _build_tools(  # noqa: PLR0912, PLR0915
                     tool_name = (
                         impl.get("tool") if isinstance(impl, dict) else getattr(impl, "tool", "")
                     )
-                    input_schema = mcp_manager.get_tool_input_schema(server_id, tool_name)
+                    # A pinned argument is the skill's, not the model's: don't ask for it.
+                    input_schema = schema_without_pinned(
+                        mcp_manager.get_tool_input_schema(server_id, tool_name) or {},
+                        pinned_arguments(skill),
+                    )
                 elif impl_type in ("command", "llm_prompt"):
                     # The synthetic skill carries one required string per argv placeholder, so the
                     # model learns the arguments from the tool schema rather than by failing a call.

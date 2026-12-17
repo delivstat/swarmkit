@@ -232,7 +232,9 @@ def _task_spec(agent: ResolvedAgent, state: SwarmState, workspace_root: Path | N
     from swarmkit_runtime.mcp._gateway import AGENT_SERVER_ID, GATEWAY_NAME_SEP  # noqa: PLC0415
 
     mcp_tools = tuple(
-        f"{server}{GATEWAY_NAME_SEP}{tool}" for server, tool, _, _ in _granted_mcp_tools(agent)
+        # A skill with pinned arguments is advertised under its own id (desktop-stacks.md §2).
+        f"{server}{GATEWAY_NAME_SEP}{skill_id if pinned else tool}"
+        for server, tool, _, skill_id, pinned in _granted_mcp_tools(agent)
     ) + tuple(
         f"{AGENT_SERVER_ID}{GATEWAY_NAME_SEP}{skill.id}" for skill in _granted_agent_skills(agent)
     )
@@ -557,15 +559,16 @@ def _record_trace_step(
     )
 
 
-def _granted_mcp_tools(agent: ResolvedAgent) -> list[tuple[str, str, str, str]]:
+def _granted_mcp_tools(agent: ResolvedAgent) -> list[tuple[str, str, str, str, dict[str, Any]]]:
     """The agent's granted MCP tools as ``(server_id, tool_name, description, skill_id)`` — one per
     ``mcp_tool`` skill. These are exactly what the gateway re-exposes to the harness.
 
     The skill id rides along because `requires:` names skills while the permission seam sees tools;
     this is the one place both are known without re-deriving anything."""
     from swarmkit_runtime.skills import impl_get  # noqa: PLC0415
+    from swarmkit_runtime.skills._pinned import pinned_arguments  # noqa: PLC0415
 
-    out: list[tuple[str, str, str, str]] = []
+    out: list[tuple[str, str, str, str, dict[str, Any]]] = []
     for skill in agent.skills:
         impl = getattr(skill.raw, "implementation", None)
         if impl is None or impl_get(impl, "type") != "mcp_tool":
@@ -574,7 +577,7 @@ def _granted_mcp_tools(agent: ResolvedAgent) -> list[tuple[str, str, str, str]]:
         tool = str(impl_get(impl, "tool") or "")
         desc = str(getattr(getattr(skill.raw, "metadata", None), "description", "") or "")
         if server and tool:
-            out.append((server, tool, desc, skill.id))
+            out.append((server, tool, desc, skill.id, pinned_arguments(skill)))
     return out
 
 
