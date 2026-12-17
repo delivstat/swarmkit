@@ -247,6 +247,103 @@ def test_thread_id_flows_to_correlation_id(client: TestClient) -> None:
     assert any(j["topology"] == topology for j in jobs)
 
 
+# ---- the spec's input shapes (#1200) --------------------------------------------------------
+
+
+#: What a stock AG-UI client (`@ag-ui/client` HttpAgent, CopilotKit) sends on its second turn: the
+#: spec's context list, and the whole history back, including an assistant turn with only tool
+#: calls (no content) and a tool result whose content is text plus a screenshot.
+def _stock_input(topology: str) -> dict[str, object]:
+    return {
+        "threadId": "t-stock",
+        "runId": "r-stock",
+        "state": {},
+        "tools": [],
+        "forwardedProps": {},
+        "context": [
+            {"description": "swarmkit.topology", "value": topology},
+            {"description": "the user's timezone", "value": "Asia/Kolkata"},
+        ],
+        "messages": [
+            {"id": "m1", "role": "user", "content": "first"},
+            {
+                "id": "m2",
+                "role": "assistant",
+                "toolCalls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "desktop-click", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "id": "m3",
+                "role": "tool",
+                "toolCallId": "c1",
+                "content": [
+                    {"type": "text", "text": "clicked"},
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "value": "/api/artifacts/raw/x.png"},
+                    },
+                ],
+            },
+            {
+                "id": "m4",
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "and now"},
+                    {"type": "text", "text": "the second"},
+                ],
+            },
+        ],
+    }
+
+
+def test_a_stock_clients_second_turn_is_accepted(client: TestClient) -> None:
+    """Before #1200 this was a 422: `context` had to be a dict and every message's `content` a
+    string, which no AG-UI client sends once a tool has been called."""
+    topology = _topology(client)
+    res = client.post("/api/ag-ui/run", json=_stock_input(topology))
+    assert res.status_code == 200, res.text
+    events = _events(res.text)
+    assert events[0]["type"] == "RUN_STARTED"
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_the_spec_context_without_a_topology_says_how_to_name_one(client: TestClient) -> None:
+    body = _stock_input("x")
+    body["context"] = [{"description": "something else", "value": "1"}]
+    res = client.post("/api/ag-ui/run", json=body)
+    assert res.status_code == 400
+    assert "swarmkit.topology" in res.json()["detail"]
+
+
+def test_context_values_come_from_a_dict_or_the_specs_list() -> None:
+    from swarmkit_runtime.server._routes_ag_ui import context_value  # noqa: PLC0415
+
+    assert context_value({"topology": " t "}, "topology") == "t"
+    listed = [
+        "not an entry",
+        {"description": "swarmkit.topology", "value": "a"},
+        {"description": "correlation_id", "value": "space:1"},
+    ]
+    assert context_value(listed, "topology") == "a"
+    assert context_value(listed, "correlation_id") == "space:1"
+    assert context_value(listed, "missing") == ""
+    assert context_value({}, "topology") == ""
+
+
+def test_a_messages_text_comes_from_a_string_or_its_text_parts() -> None:
+    from swarmkit_runtime.server._routes_ag_ui import _Message  # noqa: PLC0415
+
+    assert _Message(role="user", content="hi").text() == "hi"
+    parts = [{"type": "text", "text": "a"}, {"type": "image", "source": {}}, {"text": "b"}]
+    assert _Message(role="user", content=parts).text() == "a\nb"
+    assert _Message(role="assistant").text() == ""
+
+
 # ---- every job state ends the stream (#1198) ------------------------------------------------
 
 

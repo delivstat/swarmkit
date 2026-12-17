@@ -48,7 +48,14 @@ Two routes. Both authenticate with `Authorization: Bearer <token>` + `X-Owner: <
 
 ### `POST /api/ag-ui/run`
 
-Starts a run. Request body: `RunAgentInput` (AG-UI canonical type). SwarmKit extension: `context.topology` is required and names the topology to run.
+Starts a run. Request body: `RunAgentInput` (AG-UI canonical type). SwarmKit reads two values from `context`; the topology is required:
+
+| Value | As the spec's list (any AG-UI client) | As a dict (older callers) |
+| --- | --- | --- |
+| The topology to run (required) | `{"description": "swarmkit.topology", "value": "<name>"}` | `{"topology": "<name>"}` |
+| A correlation id wider than the thread (e.g. a Space) | `{"description": "swarmkit.correlation_id", "value": "<id>"}` | `{"correlation_id": "<id>"}` |
+
+Other context entries are ignored. Since 1.282.1 (#1200) the list is accepted, as is a message `content` that is a list of content parts or absent. A client sends its whole history back, so both arrive on the second turn after any tool call; before 1.282.1 that was a 422. Only the trailing user message's text is read.
 
 Response: `text/event-stream`. One response = one run. Stream closes on `RunFinished` (success or cancelled; interrupt is designed, not yet emitted) or `RunError`. It closes whatever state the run reaches: since 1.280.1 (#1198) a run that parks or is stopped ends its stream, where before it stayed open forever.
 
@@ -255,7 +262,7 @@ Ordered, copy-pastable. Each step references a file in the repo or an exact URL 
 2. **Pick a frontend SDK.** CopilotKit React is the reference choice; `@ag-ui/client` for plain JS; `ag-ui-protocol` for Python; `.NET AGUI.Client` for C#. See https://docs.ag-ui.com/sdk for the current list.
 3. **Point it at `swarmkit serve`.** Configure the SDK's `HttpAgent` with `url: "http://<swarmkit>/api/ag-ui/run"` and the standard auth headers (bearer + X-Owner).
 4. **Decide which topology each conversation drives.** One Dot = one primary topology; the Dot YAML carries `primary_topology: <id>`. See `reference/apps/dots/` (phase 3 of #1018) for the pattern.
-5. **Wire the chat UI.** `<CopilotChat>` with the HttpAgent above. Set `context: {topology: <topology-id>}` on every `RunAgentInput`.
+5. **Wire the chat UI.** `<CopilotChat>` with the HttpAgent above. Name the topology on every `RunAgentInput` with a context entry `{description: "swarmkit.topology", value: "<topology-id>"}` (§4).
 6. **Render generative-UI payloads.** For each skill-output `kind` your topology emits, implement a React component. Register with CopilotKit's generative-UI renderer; see §8.
 7. **Wire the HITL approval surface.** On `interrupt` outcome, render the `detail.artifact` payload with Approve/Reject buttons; on click, POST to `/api/ag-ui/run/resume`. See §7.
 8. **Handle `RunError.code` values.** Map each error code to a user-readable message; see §5.
