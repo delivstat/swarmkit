@@ -170,6 +170,10 @@ demo-desktop-agent provider="openrouter" model="moonshotai/kimi-k3":
 demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
     uv run python packages/runtime/demos/tool_image_live.py {{provider}} {{model}}
 
+# An AG-UI run that parks for an approval ends its stream; the CLI answers; it resumes (#1198).
+demo-ag-ui-parked-run:
+    uv run python packages/runtime/demos/ag_ui_parked_run.py
+
 # Demo: drive a running `swarmkit serve` over the AG-UI protocol (needs `swarmkit serve` in another terminal).
 demo-ag-ui:
     uv run python examples/ag-ui/demo.py

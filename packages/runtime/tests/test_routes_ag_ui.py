@@ -9,11 +9,13 @@ response shape differs, nothing else does.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -243,3 +245,78 @@ def test_thread_id_flows_to_correlation_id(client: TestClient) -> None:
     # belongs to the follow-up PR that adds the structured event bus.
     jobs = client.get("/jobs").json()
     assert any(j["topology"] == topology for j in jobs)
+
+
+# ---- every job state ends the stream (#1198) ------------------------------------------------
+
+
+async def _drain(job: object) -> list[dict[str, object]]:
+    """Run `_translate` to its end, or fail after 5 s: before #1198 it never ended for these."""
+    from swarmkit_runtime.server._routes_ag_ui import _translate  # noqa: PLC0415
+
+    async def collect() -> list[str]:
+        return [frame async for frame in _translate(job, thread_id="t1", run_id="r1")]
+
+    frames = await asyncio.wait_for(collect(), timeout=5)
+    return _events("".join(frames))
+
+
+def _job(status: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        id="job-1", topology="hello", status=status, events=["[root] thinking"], output=None
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "last"),
+    [
+        ("stopped", {"type": "RUN_FINISHED", "outcome": {"type": "cancelled"}}),
+        ("deferred", {"type": "RUN_ERROR", "code": "deferred"}),
+        ("interrupted", {"type": "RUN_ERROR", "code": "interrupted"}),
+    ],
+)
+async def test_a_run_that_isnt_live_ends_the_stream(status: str, last: dict[str, object]) -> None:
+    events = await _drain(_job(status))
+    assert [e["type"] for e in events[:2]] == ["RUN_STARTED", "TEXT_MESSAGE_START"]
+    assert events[-2]["type"] == "TEXT_MESSAGE_END"
+    assert {k: events[-1].get(k) for k in last} == last
+    assert events[-1]["runId"] == "r1"
+    assert events[-1]["threadId"] == "t1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["deferred", "interrupted"])
+async def test_a_paused_run_says_how_to_continue_it(status: str) -> None:
+    message = str((await _drain(_job(status)))[-1]["message"])
+    assert "job-1" in message
+    assert "POST /jobs/job-1/resume" in message
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_parks_while_streaming_ends_the_stream() -> None:
+    job = _job("running")
+
+    async def park() -> None:
+        await asyncio.sleep(0.5)
+        job.status = "deferred"
+
+    parker = asyncio.create_task(park())
+    events = await _drain(job)
+    await parker
+    assert events[-1]["code"] == "deferred"
+
+
+@pytest.mark.asyncio
+async def test_completed_and_failed_end_as_before() -> None:
+    done = _job("completed")
+    done.output = "hello"
+    finished = (await _drain(done))[-1]
+    assert finished["type"] == "RUN_FINISHED"
+    assert finished["outcome"] == {"type": "success"}
+    assert finished["result"] == {"output": "hello"}
+
+    failed = _job("failed")
+    failed.error = "boom"
+    error = (await _drain(failed))[-1]
+    assert (error["type"], error["code"], error["message"]) == ("RUN_ERROR", "internal", "boom")
