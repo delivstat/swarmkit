@@ -123,6 +123,10 @@ demo-desktop-hold:
 demo-pinned-arguments:
     uv run python packages/runtime/demos/pinned_arguments.py
 
+# A network: host desktop reaches a host-only service that a deny desktop can't (#1183). Docker.
+demo-desktop-host-network:
+    uv run python packages/runtime/demos/desktop_host_network.py
+
 # Record the disposable-desktops guide's video into docs/site/img/desktops (#1165). Docker.
 demo-desktop-video:
     uv run python packages/runtime/demos/desktop_video.py

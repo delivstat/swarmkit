@@ -148,6 +148,38 @@ def _manager(tmp_path: Path, desktops: str = EDITOR) -> tuple[DesktopManager, Fa
 
 
 class TestProfiles:
+    def test_host_network_is_a_profile_choice_with_approval_and_no_allowlist(
+        self, tmp_path: Path
+    ) -> None:
+        """desktop-stacks.md §1: `host` reaches what the host reaches, so `allow` can't apply, and
+        creating one waits for a person unless `approve:` says otherwise."""
+        cfg = load_desktops_config(
+            _workspace(
+                tmp_path,
+                "desktops: {profiles: [{id: vpn, description: Intranet., network: host}]}",
+            )
+        )
+        p = cfg.profiles["vpn"]
+        assert p.network == "host" and p.approve == frozenset({"create"})
+        assert "the host's network" in p.summary()
+        with pytest.raises(DesktopsConfigError, match="allow: doesn't apply"):
+            load_desktops_config(
+                _workspace(
+                    tmp_path,
+                    "desktops: {profiles: [{id: v, description: V., network: host, "
+                    "allow: [wiki.corp.example]}]}",
+                )
+            )
+
+    def test_the_image_keeps_the_display_socket_in_its_own_filesystem(self) -> None:
+        """Abstract sockets are shared by everything in a network namespace, so under `host` two
+        desktops would share a display. The image makes the socket directory; the session turns
+        the abstract socket off."""
+        profile = DesktopProfile("p", "d")
+        assert "install -d -m 1777 /tmp/.X11-unix" in desktop_dockerfile(profile)
+        start = (Path(srv.__file__).parent / "guest" / "start.sh").read_text()
+        assert "-nolisten local" in start
+
     def test_defaults_are_filled_in(self, tmp_path: Path) -> None:
         cfg = load_desktops_config(
             _workspace(tmp_path, "desktops: {profiles: [{id: d, description: A desk.}]}")
@@ -426,6 +458,50 @@ _E2E = os.environ.get("SWARMKIT_E2E") == "1" and shutil.which("docker") is not N
 @pytest.mark.asyncio
 @pytest.mark.skipif(not _E2E, reason="set SWARMKIT_E2E=1 with docker on PATH for a real desktop")
 class TestRealDesktop:
+    async def test_host_network_desktops_reach_the_host_and_keep_their_own_display(
+        self, tmp_path: Path
+    ) -> None:
+        """desktop-stacks.md §1. Two `host` desktops at once each draw on their own display (with
+        the abstract socket they shared one), and reach a service on the host's loopback that a
+        `deny` desktop can't."""
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        port = listener.getsockname()[1]
+        cfg = load_desktops_config(
+            _workspace(
+                tmp_path,
+                """
+        desktops:
+          max_concurrent: 3
+          profiles:
+            - {id: host-a, description: A., network: host, screen: {width: 800, height: 600}}
+            - {id: host-b, description: B., network: host, screen: {width: 1024, height: 700}}
+            - {id: closed, description: C.}
+        """,
+            )
+        )
+        backend = ContainerBackend("docker")
+        m = DesktopManager(cfg, backend)
+        made = [await m.create(p) for p in ("host-a", "host-b", "closed")]
+        try:
+
+            def run(desk: str, *cmd: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["docker", "exec", desk, *cmd], capture_output=True, text=True, check=False
+                )
+
+            a, b, closed = (d.id for d in made)
+            assert "800x600" in run(a, "xdpyinfo").stdout
+            assert "1024x700" in run(b, "xdpyinfo").stdout  # its own display, not a's
+            reach = f"exec 3<>/dev/tcp/127.0.0.1/{port}"
+            assert run(a, "bash", "-c", reach).returncode == 0  # the host's loopback
+            assert run(closed, "bash", "-c", reach).returncode != 0  # network: deny
+        finally:
+            listener.close()
+            for d in made:
+                await m.destroy(d.id)
+
     async def test_type_save_read_back_and_destroy(self, tmp_path: Path) -> None:
         (tmp_path / "form.txt").write_text("Name: ")
         cfg = load_desktops_config(
@@ -855,3 +931,17 @@ async def test_create_waits_for_a_started_program_to_show_a_window(
         assert bool(searched) is waits
         if waits:
             assert "--sync" in searched[0] and "--onlyvisible" in searched[0]
+
+
+@pytest.mark.asyncio
+async def test_a_host_network_desktop_runs_on_the_host_network(tmp_path: Path) -> None:
+    cfg = load_desktops_config(
+        _workspace(
+            tmp_path,
+            "desktops: {profiles: [{id: vpn, description: Intranet., network: host}]}",
+        )
+    )
+    backend = FakeBackend()
+    m = DesktopManager(cfg, backend)
+    d = await m.create("vpn")
+    assert backend.containers[d.id]["_network"] == "--network host"

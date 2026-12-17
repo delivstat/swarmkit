@@ -1557,11 +1557,12 @@ class OnReject(StrEnum):
 
 class Network(StrEnum):
     """
-    `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.
+    `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.
     """
 
     deny = "deny"
     allowlist = "allowlist"
+    host = "host"
 
 
 class AllowItem(RootModel[str]):
@@ -1615,7 +1616,7 @@ class DesktopProfile(BaseModel):
     )
     network: Network | None = Field(
         "deny",
-        description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy.",
+        description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.",
     )
     allow: list[AllowItem] | None = Field(
         None, description="Hosts reachable when `network: allowlist`."

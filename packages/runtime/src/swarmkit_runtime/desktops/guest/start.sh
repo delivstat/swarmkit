@@ -12,7 +12,10 @@
 set -u
 EXPIRES_FILE=/tmp/desktop.expires
 echo "${DESKTOP_EXPIRES:-$(( $(date +%s) + 1800 ))}" > "$EXPIRES_FILE"
-Xvfb :1 -screen 0 "${DESKTOP_SCREEN:-1280x800}x24" -nolisten tcp &
+# -nolisten local: no abstract socket, only /tmp/.X11-unix/X1 in this container's filesystem.
+# Abstract sockets are shared with everything in the same network namespace, which under
+# `network: host` is the host and every other host-network desktop.
+Xvfb :1 -screen 0 "${DESKTOP_SCREEN:-1280x800}x24" -nolisten tcp -nolisten local &
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 eval "$(dbus-launch --sh-syntax)"
 echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" > /tmp/session.env

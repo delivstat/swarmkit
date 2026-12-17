@@ -2165,10 +2165,11 @@
         "network": {
           "enum": [
             "deny",
-            "allowlist"
+            "allowlist",
+            "host"
           ],
           "default": "deny",
-          "description": "`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy."
+          "description": "`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise."
         },
         "allow": {
           "type": "array",
