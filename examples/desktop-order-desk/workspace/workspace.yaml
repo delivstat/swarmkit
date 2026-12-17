@@ -1,0 +1,25 @@
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: desktop-order-desk
+  name: Desktop order desk
+  description: >-
+    An agent writes the web app its desktop needs as its own compose stack, a person approves it,
+    and the agent operates the app in Firefox. docs/site/guides/desktop-stacks.md, recipe 5.
+memory: {enabled: false}
+mcp_servers:
+  - id: desktops
+    transport: stdio
+    command: [swarmkit, desktop-server, --workspace, .]
+    permission: cautious
+desktops:
+  profiles:
+    - id: order-desk
+      description: Firefox on whatever web app the agent's stack serves. No internet.
+      # ffmpeg and the font are only for recording the demo video; drop them otherwise.
+      image: {packages: [firefox-esr, ffmpeg, fonts-dejavu-core]}
+      start: [[firefox-esr, --kiosk, --profile, /home/user/ff, "http://orders:8080/cgi-bin/orders"]]
+      files: [{from: desktop-files/ff/user.js, to: /home/user/ff/user.js}]
+      limits: {memory_mb: 3072}
+      approve: []                                # nothing waits, except creating from the agent's stack
+      agent_stacks: {images: ["busybox:1.36"]}   # the only image the agent's stack may run

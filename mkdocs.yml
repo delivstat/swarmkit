@@ -36,6 +36,7 @@ nav:
     - "Validating a topology's output": guides/validating-topology-output.md
     - "Memory and decision-skill bindings": guides/memory-and-decision-skills.md
     - "Disposable desktops": guides/disposable-desktops.md
+    - "Desktop stacks: how-to recipes": guides/desktop-stacks.md
   - Examples:
     - "SDLC example (video walkthrough)": sdlc-example/index.html
   - Tutorials:
@@ -143,6 +144,7 @@ nav:
     - Events: reference/events.md
     - Topology artifact: reference/topology.md
     - Workspace artifact: reference/workspace.md
+    - Desktops and desktop stacks: reference/desktops.md
     - Skills catalogue: reference/skills.md
     - Archetypes catalogue: reference/archetypes.md
     - Trigger artifact: reference/trigger.md
