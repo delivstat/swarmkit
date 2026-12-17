@@ -81,6 +81,15 @@ def _inside(root: Path, rel: str) -> Path:
     return target
 
 
+def _approve(raw: dict[str, Any], network: str) -> frozenset[str]:
+    """The profile's ``approve:`` list. Unset, a desktop that can reach the network needs a
+    person's approval to create (disposable-desktops.md, Governance); an explicit list, even an
+    empty one, is the author's choice and wins."""
+    if "approve" in raw:
+        return frozenset(str(a) for a in raw.get("approve") or ())
+    return frozenset({"create"}) if network != "deny" else frozenset()
+
+
 def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
     image = raw.get("image") or {}
     screen = raw.get("screen") or {}
@@ -104,7 +113,7 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         ttl_seconds=int(limits.get("ttl_seconds", 1800)),
         hold_seconds=int(limits.get("hold_seconds", 7200)),
         on_reject=str(raw.get("on_reject", "keep")),
-        approve=frozenset(str(a) for a in raw.get("approve") or ()),
+        approve=_approve(raw, network),
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),

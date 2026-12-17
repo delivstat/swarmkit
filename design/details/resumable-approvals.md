@@ -1,6 +1,6 @@
 ---
 title: Resumable approvals, and what a reviewer's answer does to the flow
-status: slices 2 and 3 and `approve:` shipped (runtime 1.276.0); desktop audit events and screenshot artifacts to come
+status: shipped (runtime 1.276.0), slices 1–4
 issue: "#1165"
 ---
 
@@ -103,8 +103,9 @@ the conversation and the call are exactly what the person approved. Then it runs
 may itself park, and the loop carries on.
 
 Screenshots in the messages are stored as references through `ArtifactService`, not inline, so a
-parked turn stays small and an image is stored once. *(Slice 4: until then a parked turn holds its
-images inline.)*
+parked turn stays small and an image is stored once. *(As built: a parked turn still holds its
+images inline. The audit log stores screenshots by reference (slice 4), but the parked turn's
+messages don't yet; a parked desktop turn is a few hundred KB on disk.)*
 
 **Re-entry rules for the parked call**, the same shape as the funnel gate's:
 
@@ -243,7 +244,7 @@ the runtime's own lifecycle calls. Actions: `create`, `click`, `type`, `key`, `s
 3. **Desktops:** the guest's expiry file, holds, adoption and `hold_seconds` (§4), then
    `on_reject` and run-end cleanup (§3, §5). Shipped.
 4. **Per-profile `approve`** (§6), audit events for desktop actions, and screenshots through
-   `ArtifactService`.
+   the artifact store. Shipped; see disposable-desktops.md, "Audit", for what was built.
 
 ## Test plan
 

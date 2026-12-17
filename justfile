@@ -119,6 +119,10 @@ demo-resumable-approvals:
 demo-desktop-hold:
     uv run python packages/runtime/demos/desktop_hold.py
 
+# Desktop actions in the audit log, screenshots by reference, typed text redacted (#1165). Docker.
+demo-desktop-audit:
+    uv run python packages/runtime/demos/desktop_audit.py
+
 # A desktop profile's approve: list makes chosen actions wait for a person (#1165). Docker.
 demo-desktop-approve:
     uv run python packages/runtime/demos/desktop_approve.py
