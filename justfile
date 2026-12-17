@@ -170,6 +170,10 @@ demo-desktop-agent provider="openrouter" model="moonshotai/kimi-k3":
 demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
     uv run python packages/runtime/demos/tool_image_live.py {{provider}} {{model}}
 
+# Approve a parked strict call from an AG-UI chat; the same job carries on (dots-operator.md §2).
+demo-ag-ui-interrupt-resume:
+    uv run python packages/runtime/demos/ag_ui_interrupt_resume.py
+
 # A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
 demo-ag-ui-desktop-stream:
     uv run python packages/runtime/demos/ag_ui_desktop_stream.py

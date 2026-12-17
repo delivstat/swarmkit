@@ -82,7 +82,36 @@ An artifact's bytes with its media type, so `<img src>` can show a screenshot. `
 
 ### Interrupts and resume
 
-Designed in `design/details/dots-operator.md` §2, not built yet: a run that parks on a `strict` call will end `RUN_FINISHED{outcome: interrupt}`, and a `/run` with AG-UI's `resume` entries will answer it. Until then a parked run ends `RunError{code: "deferred"}` (§5).
+Since 1.282.0 (`design/details/dots-operator.md` §2). A run that parks on a `strict` call (any not answered within `approvals.inline_wait_seconds`) ends its stream with AG-UI's own interrupt outcome, one interrupt per pending review item of the job:
+
+```json
+{"type": "RUN_FINISHED", "outcome": {"type": "interrupt", "interrupts": [{
+  "id": "mcp-a489a289b810",
+  "reason": "tool_approval",
+  "message": "agent 'writer' wants to call notes/append_note (permission: strict)",
+  "responseSchema": {"type": "object", "required": ["action"], "properties": {
+    "action": {"enum": ["approve", "reject", "request_changes"]},
+    "comment": {"type": "string"}}},
+  "metadata": {"jobId": "…", "agentId": "writer", "provider": "mcp", "server": "notes",
+               "tool": "append_note", "arguments": {"text": "…"},
+               "details": "<what the Gates page shows, e.g. an agent-written stack in full>",
+               "desktopId": "<when the call names a desktop>"}}]}}
+```
+
+To answer, send `POST /api/ag-ui/run` again with AG-UI's `resume` entries; `context.topology` isn't needed:
+
+```json
+{"threadId": "chat-1", "runId": "run-2", "messages": [],
+ "resume": [{"interruptId": "mcp-a489a289b810", "status": "resolved",
+             "payload": {"action": "approve", "comment": "ok for Thursday"}}]}
+```
+
+- **`status: "resolved"`** with `payload.action` set to `approve`, `reject` or `request_changes`. `request_changes` requires `payload.comment`, which the agent is told.
+- **`status: "cancelled"`** rejects the call with the comment "cancelled from the chat", or the payload's comment if it has one.
+- **Every entry is checked before any is answered,** so a request applies whole or not at all. Each is answered through the same function as `POST /review/{id}/approve|reject|request-changes`, as the signed-in caller, and the run continues once, after the last.
+- **The response streams the same job** (`metadata.jobId` unchanged) from where the chat left off. Progress and tool calls shown before the park aren't repeated.
+- **Refused:** 404 for an unknown interrupt. 409 if one was already answered elsewhere (the run continues on its own; follow it with `/run/attach`), or if the interrupts span more than one run. 422 for a missing `action`, or `request_changes` without a comment.
+- **Not resumed by itself:** with `gates.auto_resume: false`, answering doesn't continue the run, and the stream ends `RunError{code: "deferred"}`.
 
 ## 5. Event-vocabulary mapping — SwarmKit internal → AG-UI
 
@@ -94,11 +123,12 @@ Designed in `design/details/dots-operator.md` §2, not built yet: a run that par
 | LLM text token stream | `TextMessageStart` → `TextMessageContent*` → `TextMessageEnd` | `messageId`, `role`, `delta` |
 | Any skill call (`skill.executed` in the audit log) | `ToolCallStart` → `ToolCallArgs` → `ToolCallEnd` → `ToolCallResult`, **emitted since 1.281.0** | `toolCallId`, `toolCallName` (the skill id), `delta` (the audited arguments as JSON), `content` (text, plus an `image` part per desktop screenshot) |
 | `agent` skill → child topology | `SubagentStarted` → `SubagentFinished`/`SubagentError` | `subagentRunId`, `name`, `outcome` |
-| HITL approval gate hit | `RunFinished` with `outcome: {type: "interrupt", interrupts: [...]}` | per-interrupt `interruptId`, `kind`, `detail` |
+| A `strict` call parks the run | `RunFinished` with `outcome: {type: "interrupt", interrupts: [...]}`, **emitted since 1.282.0** | per interrupt: `id`, `reason`, `message`, `responseSchema`, `metadata` (§4) |
 | Final success | `RunFinished` with `outcome: {type: "success"}` | `result` |
 | Failure | `RunError` | `message`, `code` |
 | Stopped (`POST /jobs/{id}/stop`) | `RunFinished` with `outcome: {type: "cancelled"}` | — |
-| Parked for an approval, or interrupted | `RunError` with code `deferred` / `interrupted` | `message` names the job: continue with `POST /jobs/{id}/resume` |
+| Parked on `strict` calls | `RunFinished` with `outcome: {type: "interrupt", interrupts: [...]}` | one interrupt per pending call (§4) |
+| Parked on something else, or interrupted | `RunError` with code `deferred` / `interrupted` | `message` names the job: continue with `POST /jobs/{id}/resume` |
 
 Error code vocabulary used in `RunError.code`:
 
@@ -108,7 +138,7 @@ Error code vocabulary used in `RunError.code`:
 - `tool_error` — an MCP tool call returned an error
 - `governance_denied` — a scope check refused the operation
 - `internal` — anything else; see audit log for the trace
-- `deferred` — the run parked waiting for a person (a `strict` call's approval, a gate). Answer it (`swarmkit review approve`, the Gates page), then `POST /jobs/{id}/resume`; the message names the job. Becomes `RunFinished{interrupt}` with `design/details/dots-operator.md` slice 4.
+- `deferred` — the run parked waiting for a person on something that isn't a tool approval (a funnel gate), or with `gates.auto_resume: false`. Answer it (`swarmkit review`, the Gates page), then `POST /jobs/{id}/resume`; the message names the job. A run parked on `strict` calls ends `RunFinished{interrupt}` instead (§4).
 - `interrupted` — serve lost the run mid-flight (a restart); `POST /jobs/{id}/resume` continues it from its checkpoint
 
 Not emitted in v1 (and why): `State*`, `Activity*`, `Raw`, `Custom`. Reasoning events emit only when the provider surfaces chain-of-thought (OpenAI o1, Anthropic extended thinking).

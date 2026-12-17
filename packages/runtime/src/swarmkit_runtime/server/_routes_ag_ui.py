@@ -21,16 +21,21 @@ import json
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from swarmkit_runtime.review import FileReviewQueue
+
+from ._ag_ui_interrupts import ResumeEntry, ResumeRefused, pending_interrupts, plan_answers
 from ._ag_ui_tools import ToolCallTranslator
 from ._helpers import _get_runtime, _topology_reachable
 from ._jobs import JobStore
 from ._routes_jobs import _app_state_run_deps
+from ._routes_review import _resume_after_tool_answer, answer_review_item
 from ._services import JobService, ServiceError
 
 #: Error codes used in `RunError.code`. See `docs/notes/ag-ui-integration.md` §5.
@@ -65,6 +70,9 @@ class RunAgentInput(BaseModel):
     messages: list[_Message] = Field(default_factory=list)
     tools: list[dict[str, Any]] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
+    #: AG-UI's answers to a parked run's interrupts. When present, the request continues that run
+    #: instead of starting one (dots-operator.md §2).
+    resume: list[ResumeEntry] | None = None
     state: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -95,6 +103,8 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         stream into AG-UI's Lifecycle + Messages events. Richer events (tool calls, subagents,
         interrupts) land in a follow-up when the structured event bus ships.
         """
+        if body.resume:
+            return await _continue_from_chat(body, request, job_store)
         topology_name = str(body.context.get("topology", "")).strip()
         if not topology_name:
             raise HTTPException(400, "context.topology is required")
@@ -144,7 +154,15 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
         run_id = (body.runId or job.id).strip() or job.id
-        return _sse(_translate(job, thread_id=thread_id, run_id=run_id, audit=_audit_store(rt)))
+        return _sse(
+            _translate(
+                job,
+                thread_id=thread_id,
+                run_id=run_id,
+                audit=_audit_store(rt),
+                workspace_root=rt._workspace_root,
+            )
+        )
 
     @app.post("/api/ag-ui/run/attach")
     async def ag_ui_attach(body: AttachInput, request: Request) -> StreamingResponse:
@@ -167,7 +185,15 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         rt = _get_runtime(request)
         thread_id = (body.threadId or _ulid_like()).strip() or _ulid_like()
         run_id = (body.runId or job.id).strip() or job.id
-        return _sse(_translate(job, thread_id=thread_id, run_id=run_id, audit=_audit_store(rt)))
+        return _sse(
+            _translate(
+                job,
+                thread_id=thread_id,
+                run_id=run_id,
+                audit=_audit_store(rt),
+                workspace_root=rt._workspace_root,
+            )
+        )
 
     @app.get("/api/artifacts/raw/{ref:path}")
     async def raw_artifact(ref: str, request: Request) -> Response:
@@ -192,6 +218,49 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         return Response(
             data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"}
         )
+
+
+async def _continue_from_chat(
+    body: RunAgentInput, request: Request, job_store: JobStore
+) -> StreamingResponse:
+    """A `/run` carrying `resume`: answer the interrupts, continue the parked run, stream it.
+
+    Every entry is checked before any is answered, so a request applies whole or not at all. Each
+    is answered through `answer_review_item`, as the review routes answer, and the run is resumed
+    once, after the last. The stream then starts where the chat left off.
+    """
+    rt = _get_runtime(request)
+    root = rt._workspace_root
+    try:
+        job_id, planned = plan_answers(root, body.resume or [])
+    except ResumeRefused as refused:
+        raise HTTPException(refused.status, str(refused)) from refused
+    job = await job_store.get(job_id)
+    if job is None:
+        raise HTTPException(
+            404, f"the run these interrupts belong to (job {job_id}) isn't in this serve process"
+        )
+    audit = _audit_store(rt)
+    tools = ToolCallTranslator(message_id="")
+    await tools.skip_to_end(audit, job.id)
+    sent = len(job.events)
+    queue = FileReviewQueue(root)
+    for item, action, comment in planned:
+        await answer_review_item(request, queue, item, action, comment, resume=False)
+    await _resume_after_tool_answer(request, planned[-1][0])
+    thread_id = (body.threadId or _ulid_like()).strip() or _ulid_like()
+    run_id = (body.runId or job.id).strip() or job.id
+    return _sse(
+        _translate(
+            job,
+            thread_id=thread_id,
+            run_id=run_id,
+            audit=audit,
+            workspace_root=root,
+            tools=tools,
+            sent=sent,
+        )
+    )
 
 
 #: Artifact extensions `GET /api/artifacts/raw` serves as images. A stored image is base64 text.
@@ -234,7 +303,14 @@ def _sse(events: AsyncGenerator[str]) -> StreamingResponse:
 
 
 async def _translate(
-    job: Any, *, thread_id: str, run_id: str, audit: Any = None
+    job: Any,
+    *,
+    thread_id: str,
+    run_id: str,
+    audit: Any = None,
+    workspace_root: Path | None = None,
+    tools: ToolCallTranslator | None = None,
+    sent: int = 0,
 ) -> AsyncGenerator[str]:
     """Translate a job's string progress stream into AG-UI events.
 
@@ -279,8 +355,10 @@ async def _translate(
         }
     )
 
-    tools = ToolCallTranslator(message_id=message_id)
-    sent = 0
+    # A resumed run starts where the chat left off: its earlier progress lines and tool calls are
+    # already on screen, so `sent` and `tools` arrive positioned past them.
+    tools = tools or ToolCallTranslator(message_id=message_id)
+    tools.message_id = message_id
     while True:
         current_events = job.events[sent:]
         for event in current_events:
@@ -340,10 +418,26 @@ async def _translate(
         }
     )
 
-    yield _event(_closing_event(job, thread_id=thread_id, run_id=run_id, raw_output=raw_output))
+    interrupts = (
+        pending_interrupts(workspace_root, job.id)
+        if job.status == "deferred" and workspace_root is not None
+        else []
+    )
+    yield _event(
+        _closing_event(
+            job, thread_id=thread_id, run_id=run_id, raw_output=raw_output, interrupts=interrupts
+        )
+    )
 
 
-def _closing_event(job: Any, *, thread_id: str, run_id: str, raw_output: Any) -> dict[str, Any]:
+def _closing_event(
+    job: Any,
+    *,
+    thread_id: str,
+    run_id: str,
+    raw_output: Any,
+    interrupts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The event that ends the stream, for every state a job can stop following in.
 
     `completed` is a success and `stopped` a cancellation, both `RUN_FINISHED` with AG-UI's own
@@ -360,12 +454,20 @@ def _closing_event(job: Any, *, thread_id: str, run_id: str, raw_output: Any) ->
         }
     if job.status == "stopped":
         return {"type": "RUN_FINISHED", **base, "outcome": {"type": "cancelled"}}
+    if job.status == "deferred" and interrupts:
+        # Parked on strict calls: AG-UI's own interrupt, answered by a `/run` with `resume`.
+        return {
+            "type": "RUN_FINISHED",
+            **base,
+            "outcome": {"type": "interrupt", "interrupts": interrupts},
+        }
     if job.status == "deferred":
         return {
             "type": "RUN_ERROR",
             **base,
             "message": (
-                f"the run is waiting for a person (job {job.id}); answer it, then continue it "
+                f"the run is waiting for a person (job {job.id}) on something that isn't a tool "
+                "approval; answer it, then continue it "
                 f"with POST /jobs/{job.id}/resume"
             ),
             "code": ERR_DEFERRED,

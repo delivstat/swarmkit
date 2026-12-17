@@ -397,26 +397,68 @@ async def _resume_after_tool_answer(request: Request, item: ReviewItem) -> None:
     await _resume_parked_job(_resume_from_state(request), run_id)
 
 
+def _not_a_role_task(item: ReviewItem, verb: str) -> None:
+    """A multi-party role-task is resolved through ``/resolve`` as the authenticated caller — that
+    is what the quorum counts. The generic verbs would mark the queue row without casting a
+    resolution: the item leaves the pending list, the gate stays open, and the run never resumes.
+    Refuse rather than let a client wedge a gate it cannot see."""
+    if _KINDS.get(item.skill_id) == "role_task":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"'{item.id}' is a multi-party role-task ({item.output.get('role', '?')}): "
+                f'POST /review/{item.id}/resolve with {{"outcome": ...}} as a member of the '
+                f"role; /{verb} does not count toward the gate"
+            ),
+        )
+
+
+ReviewAction = Literal["approve", "reject", "request_changes"]
+
+
+async def answer_review_item(
+    request: Request,
+    queue: FileReviewQueue,
+    item: ReviewItem,
+    action: ReviewAction,
+    comment: str,
+    *,
+    resume: bool = True,
+) -> None:
+    """Approve, reject or request changes on one item as the authenticated caller, then continue
+    the run parked on it.
+
+    The one way an answer is recorded over HTTP: the review routes (the CLI over HTTP, the Gates
+    page) and the AG-UI ``resume`` entries (dots-operator.md §2) all call it, so a chat can't
+    answer differently from the portal (invariant 9). ``resume=False`` lets a caller answering
+    several items continue the run once, after the last.
+    """
+    if action == "request_changes":
+        _not_a_role_task(item, "request changes on")
+        if not comment.strip():
+            raise HTTPException(
+                status_code=422, detail="a change request needs a comment saying what to change"
+            )
+        if item.status != "pending":
+            raise HTTPException(status_code=409, detail=f"review item {item.id} is {item.status}")
+        queue.request_changes(item.id, comment, resolved_by=_resolver(request, item.id))
+    else:
+        _not_a_role_task(item, action)
+        queue.resolve(
+            item.id,
+            "approved" if action == "approve" else "rejected",
+            comment,
+            resolved_by=_resolver(request, item.id),
+        )
+    if resume:
+        await _resume_after_tool_answer(request, item)
+
+
 def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa: PLR0915
     """GET /review[/all], GET /review/{id}, POST /review/{id}/(approve|reject|answer)."""
 
     def _queue() -> FileReviewQueue:
         return FileReviewQueue(workspace_path)
-
-    def _not_a_role_task(item: ReviewItem, verb: str) -> None:
-        """A multi-party role-task is resolved through ``/resolve`` as the authenticated caller —
-        that is what the quorum counts. The generic verbs would mark the queue row without casting a
-        resolution: the item leaves the pending list, the gate stays open, and the run never
-        resumes. Refuse rather than let a client wedge a gate it cannot see."""
-        if _KINDS.get(item.skill_id) == "role_task":
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"'{item.id}' is a multi-party role-task ({item.output.get('role', '?')}): "
-                    f'POST /review/{item.id}/resolve with {{"outcome": ...}} as a member of the '
-                    f"role; /{verb} does not count toward the gate"
-                ),
-            )
 
     def _find(queue: FileReviewQueue, item_id: str) -> ReviewItem:
         item = queue.get(item_id)
@@ -495,14 +537,7 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         """Approve a pending review item as the authenticated caller."""
         queue = _queue()
         item = _find(queue, item_id)
-        _not_a_role_task(item, "approve")
-        queue.resolve(
-            item.id,
-            "approved",
-            (body.comment if body else ""),
-            resolved_by=_resolver(request, item.id),
-        )
-        await _resume_after_tool_answer(request, item)
+        await answer_review_item(request, queue, item, "approve", body.comment if body else "")
         return _item_to_dict(_find(queue, item.id))
 
     @app.post("/review/{item_id}/reject")
@@ -512,14 +547,7 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         """Reject a pending review item as the authenticated caller."""
         queue = _queue()
         item = _find(queue, item_id)
-        _not_a_role_task(item, "reject")
-        queue.resolve(
-            item.id,
-            "rejected",
-            (body.comment if body else ""),
-            resolved_by=_resolver(request, item.id),
-        )
-        await _resume_after_tool_answer(request, item)
+        await answer_review_item(request, queue, item, "reject", body.comment if body else "")
         return _item_to_dict(_find(queue, item.id))
 
     @app.post("/review/{item_id}/request-changes")
@@ -537,11 +565,7 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
             )
         queue = _queue()
         item = _find(queue, item_id)
-        _not_a_role_task(item, "request changes on")
-        if item.status != "pending":
-            raise HTTPException(status_code=409, detail=f"review item {item.id} is {item.status}")
-        queue.request_changes(item.id, body.comment, resolved_by=_resolver(request, item.id))
-        await _resume_after_tool_answer(request, item)
+        await answer_review_item(request, queue, item, "request_changes", body.comment)
         return _item_to_dict(_find(queue, item.id))
 
     @app.post("/review/{item_id}/answer")

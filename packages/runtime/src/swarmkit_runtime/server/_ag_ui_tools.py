@@ -37,7 +37,7 @@ class ToolCallTranslator:
     """Turns a run's audit events into AG-UI tool-call events, from a cursor that only moves on."""
 
     def __init__(self, *, message_id: str) -> None:
-        self._message_id = message_id
+        self.message_id = message_id
         self._after: tuple[str, str] | None = None
         #: agent id -> the desktop event waiting for that agent's `skill.executed`.
         self._pending_desktop: dict[str, tuple[str | None, dict[str, Any]]] = {}
@@ -59,6 +59,21 @@ class ToolCallTranslator:
                 out.extend(self._translate(row, now_ms=now_ms))
             if len(rows) < _PAGE:
                 return out
+
+    async def skip_to_end(self, store: Any, run_id: str) -> None:
+        """Move the cursor past every event recorded so far, emitting nothing: a resumed run
+        streams what happens next, not what the chat already showed."""
+        if store is None or not hasattr(store, "since_cursor"):
+            return
+        while True:
+            try:
+                rows = await store.since_cursor(after=self._after, run_id=run_id, limit=_PAGE)
+            except Exception:
+                return
+            for row in rows:
+                self._after = (row.timestamp.isoformat(), str(row.event_id))
+            if len(rows) < _PAGE:
+                return
 
     def _translate(self, row: Any, *, now_ms: int) -> list[dict[str, Any]]:
         event_type = str(row.event_type)
@@ -83,7 +98,7 @@ class ToolCallTranslator:
                 "type": "TOOL_CALL_START",
                 **base,
                 "toolCallName": str(skill or "tool"),
-                "parentMessageId": self._message_id,
+                "parentMessageId": self.message_id,
             },
             {"type": "TOOL_CALL_ARGS", **base, "delta": json.dumps(payload.get("inputs") or {})},
             {"type": "TOOL_CALL_END", **base},
