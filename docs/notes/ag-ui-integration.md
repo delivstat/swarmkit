@@ -50,7 +50,7 @@ Two routes. Both authenticate with `Authorization: Bearer <token>` + `X-Owner: <
 
 Starts a run. Request body: `RunAgentInput` (AG-UI canonical type). SwarmKit extension: `context.topology` is required and names the topology to run.
 
-Response: `text/event-stream`. One response = one run. Stream closes on `RunFinished` (success or interrupt) or `RunError`.
+Response: `text/event-stream`. One response = one run. Stream closes on `RunFinished` (success or cancelled; interrupt is designed, not yet emitted) or `RunError`. It closes whatever state the run reaches: since 1.280.1 (#1198) a run that parks or is stopped ends its stream, where before it stayed open forever.
 
 Full request/response examples will land here when the route ships.
 
@@ -75,6 +75,8 @@ Full examples will land here.
 | HITL approval gate hit | `RunFinished` with `outcome: {type: "interrupt", interrupts: [...]}` | per-interrupt `interruptId`, `kind`, `detail` |
 | Final success | `RunFinished` with `outcome: {type: "success"}` | `result` |
 | Failure | `RunError` | `message`, `code` |
+| Stopped (`POST /jobs/{id}/stop`) | `RunFinished` with `outcome: {type: "cancelled"}` | — |
+| Parked for an approval, or interrupted | `RunError` with code `deferred` / `interrupted` | `message` names the job: continue with `POST /jobs/{id}/resume` |
 
 Error code vocabulary used in `RunError.code`:
 
@@ -84,6 +86,8 @@ Error code vocabulary used in `RunError.code`:
 - `tool_error` — an MCP tool call returned an error
 - `governance_denied` — a scope check refused the operation
 - `internal` — anything else; see audit log for the trace
+- `deferred` — the run parked waiting for a person (a `strict` call's approval, a gate). Answer it (`swarmkit review approve`, the Gates page), then `POST /jobs/{id}/resume`; the message names the job. Becomes `RunFinished{interrupt}` with `design/details/dots-operator.md` slice 4.
+- `interrupted` — serve lost the run mid-flight (a restart); `POST /jobs/{id}/resume` continues it from its checkpoint
 
 Not emitted in v1 (and why): `State*`, `Activity*`, `Raw`, `Custom`. Reasoning events emit only when the provider surfaces chain-of-thought (OpenAI o1, Anthropic extended thinking).
 
@@ -154,7 +158,8 @@ The existing `/run/{topology}` endpoint streams progress through `langgraph_comp
 - `RunStarted` — on job start
 - `TextMessageStart` + `TextMessageContent` (one `delta` per progress line) + `TextMessageEnd` — single assistant message per run
 - `RunFinished{success}` — on job completion
-- `RunError` — on job failure
+- `RunError` — on job failure, or when it parks (`deferred`) or is interrupted
+- `RunFinished{cancelled}` — when it's stopped
 
 **Not emitted in v1 (deferred to v2):** `ToolCallStart`/`Args`/`End`/`Result`, `SubagentStarted`/`Finished`/`Error`, `Reasoning*`, `StepStarted`/`Finished`, `RunFinished{interrupt}` + `/resume`.
 

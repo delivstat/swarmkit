@@ -32,6 +32,17 @@ from ._services import JobService, ServiceError
 
 #: Error codes used in `RunError.code`. See `docs/notes/ag-ui-integration.md` §5.
 ERR_INTERNAL = "internal"
+#: A run that parked waiting for something outside it (a strict call's approval, a gate). Until
+#: interrupts are emitted (design/details/dots-operator.md §2) the stream ends with this code and
+#: the job id, so a client can continue it with `POST /jobs/{id}/resume`.
+ERR_DEFERRED = "deferred"
+#: A run that serve lost mid-flight (a restart); it can be resumed from its checkpoint.
+ERR_INTERRUPTED = "interrupted"
+
+#: Job states in which the run is still going, so the stream keeps following it. Every other
+#: state ends the stream: before #1198 only `completed` and `failed` did, and a run that stopped,
+#: parked for an approval or was interrupted held its client open forever.
+_LIVE = frozenset({"queued", "pending", "running"})
 
 
 class _Message(BaseModel):
@@ -196,7 +207,7 @@ async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator
                 }
             )
             sent += 1
-        if job.status in ("completed", "failed"):
+        if job.status not in _LIVE:
             break
         await asyncio.sleep(0.3)
 
@@ -238,25 +249,49 @@ async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator
         }
     )
 
+    yield _event(_closing_event(job, thread_id=thread_id, run_id=run_id, raw_output=raw_output))
+
+
+def _closing_event(job: Any, *, thread_id: str, run_id: str, raw_output: Any) -> dict[str, Any]:
+    """The event that ends the stream, for every state a job can stop following in.
+
+    `completed` is a success and `stopped` a cancellation, both `RUN_FINISHED` with AG-UI's own
+    outcomes. A parked or interrupted run isn't over, so it isn't a `RUN_FINISHED`; it's a
+    `RUN_ERROR` whose code says which, carrying the job id to resume it with.
+    """
+    base = {"timestamp": _now_ms(), "runId": run_id, "threadId": thread_id}
     if job.status == "completed":
-        yield _event(
-            {
-                "type": "RUN_FINISHED",
-                "timestamp": _now_ms(),
-                "runId": run_id,
-                "threadId": thread_id,
-                "outcome": {"type": "success"},
-                "result": {"output": raw_output if raw_output is not None else ""},
-            }
-        )
-    else:
-        yield _event(
-            {
-                "type": "RUN_ERROR",
-                "timestamp": _now_ms(),
-                "runId": run_id,
-                "threadId": thread_id,
-                "message": getattr(job, "error", None) or "run failed",
-                "code": ERR_INTERNAL,
-            }
-        )
+        return {
+            "type": "RUN_FINISHED",
+            **base,
+            "outcome": {"type": "success"},
+            "result": {"output": raw_output if raw_output is not None else ""},
+        }
+    if job.status == "stopped":
+        return {"type": "RUN_FINISHED", **base, "outcome": {"type": "cancelled"}}
+    if job.status == "deferred":
+        return {
+            "type": "RUN_ERROR",
+            **base,
+            "message": (
+                f"the run is waiting for a person (job {job.id}); answer it, then continue it "
+                f"with POST /jobs/{job.id}/resume"
+            ),
+            "code": ERR_DEFERRED,
+        }
+    if job.status == "interrupted":
+        return {
+            "type": "RUN_ERROR",
+            **base,
+            "message": (
+                f"serve lost this run mid-flight (job {job.id}); continue it with "
+                f"POST /jobs/{job.id}/resume"
+            ),
+            "code": ERR_INTERRUPTED,
+        }
+    return {
+        "type": "RUN_ERROR",
+        **base,
+        "message": getattr(job, "error", None) or "run failed",
+        "code": ERR_INTERNAL,
+    }
