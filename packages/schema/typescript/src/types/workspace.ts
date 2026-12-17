@@ -335,6 +335,13 @@ export interface Desktops {
  */
 export interface Profile {
     /**
+     * Lets agents propose their own stacks with desktop_stack_propose (desktop-stacks.md §3).
+     * Creating a desktop from one always waits for a person, who sees every file; privileges,
+     * capabilities, devices, host namespaces, outside mounts and unpinned images are refused.
+     * Not with network: host.
+     */
+    agent_stacks?: AgentStacks;
+    /**
      * Hosts reachable when `network: allowlist`.
      */
     allow?: string[];
@@ -393,6 +400,24 @@ export interface Profile {
      * Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.
      */
     start?: Array<string[]>;
+}
+
+/**
+ * Lets agents propose their own stacks with desktop_stack_propose (desktop-stacks.md §3).
+ * Creating a desktop from one always waits for a person, who sees every file; privileges,
+ * capabilities, devices, host namespaces, outside mounts and unpinned images are refused.
+ * Not with network: host.
+ */
+export interface AgentStacks {
+    /**
+     * Whether an agent's stack may build images from Dockerfiles it proposes.
+     */
+    build?: boolean;
+    /**
+     * The only images an agent's stack may run, exactly as written (pin them by digest:
+     * name@sha256:…).
+     */
+    images?: string[];
 }
 
 export type Approve = "create" | "click" | "type" | "key" | "scroll" | "destroy";

@@ -60,6 +60,10 @@ class DesktopProfile:
     stack: StackRef | None = None
     #: Other stacks a call may name (a skill pins one with `implementation.arguments`).
     stacks: tuple[StackRef, ...] = ()
+    #: Whether an agent may propose its own stacks, and with what (desktop-stacks.md §3): a
+    #: tuple of pinned images and whether it may build. None: agent stacks are refused.
+    agent_images: tuple[str, ...] | None = None
+    agent_build: bool = False
 
     def allowed_stack(self, root: Path, name: str) -> StackRef | None:
         """The stack a call asked for, if this profile lists it; ``""`` means the default."""
@@ -133,7 +137,8 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         )
     stack = _stack_ref(root, raw["stack"]) if raw.get("stack") else None
     stacks = tuple(_stack_ref(root, s) for s in raw.get("stacks") or ())
-    if network == "host" and (stack or stacks):
+    agent_raw = raw.get("agent_stacks")
+    if network == "host" and (stack or stacks or agent_raw is not None):
         raise DesktopsConfigError(
             f"desktop profile {raw['id']!r}: a stack under network: host isn't supported yet"
         )
@@ -161,6 +166,8 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
         stack=stack,
         stacks=stacks,
+        agent_images=None if agent_raw is None else tuple(agent_raw.get("images") or ()),
+        agent_build=bool((agent_raw or {}).get("build", False)),
     )
 
 

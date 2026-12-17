@@ -399,12 +399,13 @@ class TestTools:
         tools = {t.name: t for t in await srv.server.list_tools()}
         reads = {n for n, t in tools.items() if t.annotations and t.annotations.readOnlyHint}
         assert reads == {
-            "desktop_profiles", "desktop_list", "desktop_screenshot",
+            "desktop_profiles", "desktop_list", "desktop_screenshot", "desktop_stack_show",
             "desktop_approval",  # the runtime asking whether a call needs a person
         }  # fmt: skip
         assert set(tools) - reads == {
             "desktop_create", "desktop_click", "desktop_type", "desktop_key",
             "desktop_scroll", "desktop_destroy",
+            "desktop_stack_propose",  # stores a stack; starts nothing, but it's still a write
             "desktop_rejected", "desktop_end_run",  # the runtime's lifecycle calls
         }  # fmt: skip
 

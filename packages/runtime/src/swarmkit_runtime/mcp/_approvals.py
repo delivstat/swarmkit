@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 DEFAULT_INLINE_WAIT_SECONDS = 60.0
 #: How much of the arguments the inbox shows. A long text is cut, never dropped silently.
 _MAX_ARGUMENT_CHARS = 2000
+_MAX_DETAILS_CHARS = 200_000
 #: Starts the reason of an approved call, so an executor can tell a reviewer's note (which the agent
 #: must see) from a policy's reason (which it needn't).
 APPROVAL_MARK = "[approval] "
@@ -62,6 +63,8 @@ class ToolCallRequest:
     skill_id: str = ""
     run_id: str | None = None
     arguments: Mapping[str, Any] | None = None
+    #: What the person should read beyond the arguments (an agent-written stack, in full).
+    details: str = ""
 
 
 @dataclass(frozen=True)
@@ -351,6 +354,7 @@ class InboxToolApprovals:
                 "tool": call.tool_name,
                 "arguments": _shown(call.arguments),
                 "run_id": run_id,
+                **({"details": call.details[:_MAX_DETAILS_CHARS]} if call.details else {}),
             },
             verdict={},
             reason=f"agent '{call.agent_id}' wants to call {target} (permission: strict)",

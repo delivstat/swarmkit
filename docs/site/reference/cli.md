@@ -3,7 +3,7 @@
 ## Every command
 
 <!-- BEGIN GENERATED: commands -->
-79 commands, from the CLI itself (`swarmkit <command> --help` for the options).
+80 commands, from the CLI itself (`swarmkit <command> --help` for the options).
 
 | Command | What it does |
 |---|---|
@@ -28,6 +28,7 @@
 | `swarmkit conversations` | List saved conversations. Use --pick to resume one interactively. |
 | `swarmkit debug` | Retrieve LLM prompts and responses from the local ring buffer. |
 | `swarmkit desktop-server` | Launch the disposable-desktops MCP server (stdio) over the workspace's desktop profiles. |
+| `swarmkit desktop-stacks` | List the stacks agents proposed with desktop_stack_propose, newest first |
 | `swarmkit docs-pack` | Bundle SwarmKit docs + schemas + workspace state into a paste-ready prompt. |
 | `swarmkit docs-reader` | Launch the Document Reader MCP Server (stdio). |
 | `swarmkit docs-server` | Launch an MCP server (stdio) over SwarmKit's own docs, design notes and schemas. |

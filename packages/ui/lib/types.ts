@@ -604,6 +604,10 @@ export interface ReviewGate {
 	server: string;
 	tool: string;
 	arguments: string;
+	/** What the call will run beyond its arguments: for a desktop created from an agent-written
+	 * stack, the whole stack with its hash (desktop-stacks.md §3). Empty otherwise; absent from
+	 * runtimes before 1.280.0. */
+	details?: string;
 	question: string;
 	options: string[];
 	free_text_allowed: boolean;

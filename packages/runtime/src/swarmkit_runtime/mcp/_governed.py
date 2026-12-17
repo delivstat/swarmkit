@@ -147,6 +147,12 @@ async def check_mcp_permission(
                 governance=governance,
             )
 
+        _details = getattr(mcp_manager, "desktop_approval_details", None)
+        details = (
+            await _details(server_id, tool_name, arguments)
+            if inspect.iscoroutinefunction(_details)
+            else ""
+        )
         return await ask_a_person(
             getattr(mcp_manager, "approvals", None),
             governance,
@@ -157,6 +163,7 @@ async def check_mcp_permission(
                 skill_id=skill_id,
                 run_id=run_id,
                 arguments=arguments,
+                details=details if isinstance(details, str) else "",
             ),
             scope="mcp:call",
             on_denied=_on_denied,

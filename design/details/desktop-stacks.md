@@ -239,6 +239,25 @@ alone:
 Within those limits an agent can customise images and services as much as it likes, which is the
 point of letting it write stacks.
 
+*As built (runtime 1.280.0):*
+- **Propose takes the profile:** `desktop_stack_propose(profile, name, compose, files)`, because
+  what's allowed is the profile's. A reference runs only under the profile it was proposed for.
+- **Stored by content:** `.swarmkit/desktop-stacks/<first 16 of the hash>/`, the hash covering
+  the compose file and every file beside it. Proposing the same content again returns the same
+  reference. Files are written by the server as regular files, so a stack can't carry a symlink.
+- **A closed list, not a deny list:** an agent's service may use only listed settings (image,
+  build, command, entrypoint, environment, volumes, healthcheck, user, …); anything else is
+  refused by name. That covers `privileged`, `cap_add`, `devices`, host namespaces, `extends`,
+  and whatever compose adds next. Top-level `include`, driver-backed volumes and non-file
+  secrets are refused too.
+- **The structural approval is decided twice:** the runtime treats `desktop_create` with an
+  `agent:` stack as strict before asking the server, and the server's own `desktop_approval` says
+  so too. The review item carries the stack's full text as `details`, shown by
+  `swarmkit review show`, `GET /review` and the portal.
+- **Audit:** `desktop.stack_propose` records the reference, hash and findings (named after the
+  tool, like every other desktop event); `desktop.create` records the stack it ran.
+- **CLI:** `swarmkit desktop-stacks -w <ws> [--show <ref>]`.
+
 ## 4. Findings
 
 The validator reports what a file asks for, in words, in every approval and audit event:

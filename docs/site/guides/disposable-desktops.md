@@ -87,7 +87,9 @@ one).
 | Tool | Reads or writes | Does |
 | --- | --- | --- |
 | `desktop_profiles()` | read | Lists the profiles: what's installed, the screen, the network and the time limit |
-| `desktop_create(profile, stack="")` | write | Starts a desktop, with a stack the profile lists if named; returns its id, screen size, any stack summary and a screenshot |
+| `desktop_create(profile, stack="")` | write | Starts a desktop, with a stack the profile lists or an approved agent stack; returns its id, screen size, any stack summary and a screenshot |
+| `desktop_stack_propose(profile, name, compose, files)` | write | Checks and stores an agent-written stack; starts nothing; returns its reference |
+| `desktop_stack_show(ref)` | read | A proposed stack in full: hash, findings, every file |
 | `desktop_list()` | read | This server's desktops and the time each has left |
 | `desktop_screenshot(desktop_id)` | read | A PNG of the screen |
 | `desktop_click(desktop_id, x, y, button?, double?)` | write | Clicks at screenshot pixels |
@@ -235,6 +237,51 @@ services:
   server at all leaves them running.
 
 `just demo-desktop-stack` brings one up on Docker and shows the summary above.
+
+## Stacks an agent writes
+
+A profile can let agents write their own stacks: a test database seeded the way this task needs,
+a mock of an API, a service built from a Dockerfile. Generating a stack and running it are
+separate steps, and a person approves every one before it runs.
+
+```yaml
+    - id: lab-desk
+      description: A desktop plus the services the agent proposes. No network.
+      agent_stacks:
+        images: [postgres@sha256:…, busybox@sha256:…]   # the only images it may run
+        build: false                                     # may it build from its own Dockerfiles?
+```
+
+1. **Propose.** `desktop_stack_propose(profile, name, compose, files)` checks the stack against
+   the profile and stores it, starting nothing. `files` carries what the compose file uses (seed
+   SQL, a page, a Dockerfile), as `{relative path: text}`. It returns a reference,
+   `agent:<name>@<hash>`, that names exactly that content.
+2. **A person approves.** `desktop_create(profile, stack=<reference>)` always waits for a person,
+   whatever the profile's `approve:` list says; no setting turns that off. The approval shows the
+   whole stack: its hash, what it asks for, and every file. In the portal it's under **What it
+   will run**; in the CLI, `swarmkit review show <id>`.
+3. **It runs exactly that.** At start the server hashes the stored files again and refuses if
+   anything changed since the reference was made.
+
+![The Gates page showing a desktop_create waiting for approval, with the agent's whole stack under "What it will run"](../img/desktops/portal-agent-stack.png)
+
+**What an agent's stack can't do.** A Dockerfile step or a startup script runs inside a container,
+so it can only reach the host through how the container is run. That's what's refused, with every
+reason at once so the agent can fix them all:
+
+- **Settings:** only a closed list of everyday service settings (image, build, command,
+  environment, volumes, healthcheck, user and the like). `privileged`, `cap_add`, `devices`,
+  `pid`, `ipc`, `network_mode`, `security_opt`, `extends` and anything else are refused by name.
+- **Images:** only those the profile pins; `build:` only if the profile allows it.
+- **Mounts:** binds only from the stack's own folder, which holds only what the agent proposed,
+  so not the Docker socket or anything on the host. Named volumes must be plain ones.
+- **Top level:** `services`, plain `volumes`, file-only `secrets` and `configs`; no `include`.
+- **Networks:** the profile's, as for any stack. Agent stacks under `network: host` are refused.
+
+`swarmkit desktop-stacks -w <workspace>` lists what agents proposed; `--show <reference>` prints
+one in full. `just demo-desktop-agent-stack` runs the whole flow on Docker: a refused proposal,
+the fixed one, the approval through `swarmkit review approve`, and the desktop reading the
+agent's seeded service.
 
 ## What the audit log shows
 

@@ -367,10 +367,20 @@ async def test_the_profile_makes_a_call_strict() -> None:
         "tool": "desktop_type",
         "desktop_id": "desk-1",
         "profile": "",
+        "stack": "",
     }
     # The runtime's own lifecycle calls are never asked about.
     assert not await manager.desktop_requires_approval("srv", "desktop_end_run", {})
     assert len(session.asked) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_create_from_an_agent_stack_always_waits_without_asking() -> None:
+    """desktop-stacks.md §3: structural, decided by the runtime, not the server's answer."""
+    manager, session = _asking()
+    args = {"profile": "lab", "stack": "agent:lab-db@0123456789abcdef"}
+    assert await manager.desktop_requires_approval("srv", "desktop_create", args)
+    assert session.asked == []
 
 
 @pytest.mark.asyncio

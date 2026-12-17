@@ -127,12 +127,16 @@ async def record_desktop_action(
     args = dict(arguments or {})
     desktop_id = str(args.get("desktop_id", ""))
     stack: Any = None
-    if not desktop_id and tool_name == "desktop_create" and result_text.startswith("{"):
+    if tool_name in ("desktop_create", "desktop_stack_propose") and result_text.startswith("{"):
         try:
-            created = json.loads(result_text.split("\n[source:", 1)[0])
-            desktop_id, stack = str(created.get("id", "")), created.get("stack")
-        except (json.JSONDecodeError, AttributeError):
-            desktop_id = ""
+            result = json.loads(result_text.split("\n[source:", 1)[0])
+        except json.JSONDecodeError:
+            result = {}
+        if isinstance(result, dict):
+            if tool_name == "desktop_create":
+                desktop_id, stack = desktop_id or str(result.get("id", "")), result.get("stack")
+            else:  # the stored proposal: its reference, hash and what it asks for
+                stack = {k: result.get(k) for k in ("ref", "sha256", "findings")}
     payload: dict[str, Any] = {
         "server": server_id,
         "desktop_id": desktop_id,
