@@ -13,9 +13,9 @@ These recipes cover each case end to end. Every field and rule they use is in th
 [desktops reference](../reference/desktops.md); what desktops are and how agents operate them is in
 [Disposable desktops](disposable-desktops.md).
 
-<video controls preload="none" playsinline muted poster="../img/desktops/desktop-stack-demo.png" style="width:100%;border-radius:8px">
-  <source src="../img/desktops/desktop-stack-demo.mp4" type="video/mp4">
-  <a href="../img/desktops/desktop-stack-demo.mp4">Download the video (MP4)</a>
+<video controls preload="none" playsinline muted poster="../../img/desktops/desktop-stack-demo.png" style="width:100%;border-radius:8px">
+  <source src="../../img/desktops/desktop-stack-demo.mp4" type="video/mp4">
+  <a href="../../img/desktops/desktop-stack-demo.mp4">Download the video (MP4)</a>
 </video>
 
 *An agent writes an order-desk web app as its own stack. Its first proposal asks for
