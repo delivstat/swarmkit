@@ -12,6 +12,16 @@ on:
       - "README.md"
       - "mkdocs.yml"
       - ".github/workflows/docs.yml"
+  # The same build and asset check on a pull request, without the deploy: a broken site must fail
+  # the PR, not quietly stop the deploy after merge (#1192 blocked nine deploys before anyone saw).
+  pull_request:
+    paths:
+      - "docs/**"
+      - "overrides/**"
+      - "design/details/**"
+      - "README.md"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -20,8 +30,9 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  # A pull request's build never deploys, so it mustn't queue behind (or hold up) the Pages deploy.
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -34,11 +45,13 @@ jobs:
       # source and cannot see this: MkDocs rewrites markdown paths and leaves raw HTML attributes
       # alone, so a hand-written <video src="img/…"> on a page served at /portal/ 404s.
       - run: python scripts/check_site_assets.py _site
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:
