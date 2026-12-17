@@ -367,3 +367,17 @@ async def test_policy_is_checked_again_on_resume(
     assert manager.calls == []
     (seen,) = _results_seen(model.requests[-1])
     assert "DENIED" in seen
+
+
+def test_the_agent_is_told_who_answered() -> None:
+    """#1171: with a resolver recorded, the fixed words name them, not "an operator"."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    item = ReviewItem(
+        id="r", topology_id="t", agent_id="a", skill_id="s", output={}, verdict={}, reason="",
+        timestamp=datetime.now(tz=UTC), status="approved", comment="only that file",
+        resolved_by="alice@example.com",
+    )  # fmt: skip
+    granted, text = answer_text(item)
+    assert granted
+    assert 'Reviewer alice@example.com approved this call and added: "only that file"' in text

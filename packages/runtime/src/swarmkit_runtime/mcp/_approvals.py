@@ -269,6 +269,7 @@ async def ask_a_person(
                 "review_id": resumed.id,
                 "granted": granted,
                 "status": resumed.status,
+                "resolved_by": resumed.resolved_by or "",
             },
         )
         record_governance_decision(decision="allow" if granted else "deny", scope=scope)
@@ -371,7 +372,14 @@ class InboxToolApprovals:
             if current is not None and current.status != "pending":
                 granted, reason = answer_text(current)
                 return await self._finish(
-                    governance, call, item.id, granted, "operator", reason, current.status
+                    governance,
+                    call,
+                    item.id,
+                    granted,
+                    "operator",
+                    reason,
+                    current.status,
+                    resolved_by=current.resolved_by or "",
                 )
             if self._clock() - start >= wait:
                 break
@@ -391,6 +399,8 @@ class InboxToolApprovals:
         responder: str,
         reason: str,
         status: str,
+        *,
+        resolved_by: str = "",
     ) -> ApprovalOutcome:
         await _audit(
             governance,
@@ -402,6 +412,7 @@ class InboxToolApprovals:
                 "review_id": review_id,
                 "granted": granted,
                 "responder": responder,
+                "resolved_by": resolved_by,
                 "scope": "this-call-only",
             },
         )

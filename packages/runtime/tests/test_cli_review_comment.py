@@ -62,3 +62,24 @@ def test_request_changes_without_a_comment_is_refused(tmp_path: Path) -> None:
     assert result.exit_code == 2
     item = queue.get("item-3")
     assert item is not None and item.status == "pending"
+
+
+@pytest.mark.parametrize(
+    ("args", "status"),
+    [
+        (["approve"], "approved"),
+        (["reject"], "rejected"),
+        (["request-changes", "-m", "write to drafts/"], "changes-requested"),
+    ],
+)
+def test_the_cli_records_who_answered(tmp_path: Path, args: list[str], status: str) -> None:
+    """#1171: the answer names the person, so the agent and the audit aren't told "an operator"."""
+    import getpass  # noqa: PLC0415
+
+    queue = _pending(tmp_path, "item-9")
+    verb, *rest = args
+    result = CliRunner().invoke(app, ["review", verb, "item-9", str(tmp_path), *rest])
+    assert result.exit_code == 0, result.output
+    item = queue.get("item-9")
+    assert item is not None
+    assert (item.status, item.resolved_by) == (status, f"cli:{getpass.getuser()}")

@@ -58,6 +58,12 @@ What the agent is told, in the runtime's own words:
 | nobody, or the item is gone | doesn't run | that the request expired |
 
 In the portal, **Gates** shows each waiting call with what would run, and the same three answers.
+
+**Who answered** is recorded on the item and in the `approval_response` audit event, and the agent
+is told by name ("Reviewer alice@example.com approved this call…"). Over HTTP and in the portal it
+is the signed-in identity (a fleet's signed assertion of the person, if it sends one; `anonymous`
+under `auth.provider: none` unless `identity` is set). From the CLI it is `cli:<os user>`. It is
+never taken from the request body.
 **Request changes** stays disabled until the comment says what to change:
 
 ![A strict call waiting on the Gates page, with its arguments and Approve, Request changes and Reject](img/portal-gates-tool-call-comment.png)
