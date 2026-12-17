@@ -555,6 +555,7 @@ async def test_the_model_path_marks_a_refusal_the_reader_looks_for() -> None:
     assert isinstance(result, str)
     assert DENIED_MARK in result
     assert is_refusal(result)
+    assert result.startswith("[skill:get-build-convention] DENIED: ")  # one bracket (#1167)
 
 
 # ---- validation: the reviewable half ------------------------------------------------------------

@@ -189,7 +189,7 @@ async def test_a_refused_desktop_call_is_audited_as_denied(tmp_path: Path) -> No
         governance=governance,  # type: ignore[arg-type]
         agent_id="typist",
     )
-    assert isinstance(out, str) and "DENIED" in out
+    assert isinstance(out, str) and out.startswith("[skill:click-it] DENIED: ")  # #1167
     (event,) = [e for e in governance.events if e.event_type == "desktop.type"]
     assert event.payload["outcome"] == "denied" and "readonly" in str(event.payload["reason"])
     assert event.payload["screenshots"] == []

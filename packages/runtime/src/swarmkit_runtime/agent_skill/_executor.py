@@ -126,7 +126,7 @@ async def execute_agent_skill(
         approvals=InboxToolApprovals(review_queue) if review_queue is not None else None,
     )
     if not allowed:
-        return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
+        return f"[skill:{skill.id}{DENIED_MARK}{reason}"
 
     if ctx is None:
         return (
