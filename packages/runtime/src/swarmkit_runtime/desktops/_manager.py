@@ -31,6 +31,7 @@ import re
 import secrets
 import socket
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
@@ -38,9 +39,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import yaml
+
+from . import _agent_stacks as agent_stacks
 from ._backend import LABEL, DesktopBackend, RunningDesktop
-from ._profiles import DesktopProfile, DesktopsConfig
-from ._stack import StackPlan, plan_stack
+from ._profiles import DesktopProfile, DesktopsConfig, StackRef
+from ._stack import AgentStackRules, StackError, StackPlan, plan_stack
 
 if TYPE_CHECKING:
     from swarmkit_runtime.executors._egress import EgressWiring
@@ -164,7 +168,21 @@ class DesktopManager:
         if profile is None:
             known = ", ".join(sorted(self.config.profiles))
             raise DesktopError(f"no desktop profile {profile_id!r}; the profiles are: {known}")
-        ref = profile.allowed_stack(self.config.workspace_root, stack)
+        stored: agent_stacks.StoredStack | None = None
+        rules: AgentStackRules | None = None
+        if agent_stacks.is_agent_ref(stack):
+            rules = self._agent_rules(profile)
+            try:
+                stored = agent_stacks.load(self.config.workspace_root, stack)
+            except agent_stacks.AgentStackError as exc:
+                raise DesktopError(str(exc)) from exc
+            if stored.profile != profile.id:
+                raise DesktopError(
+                    f"stack {stack} was proposed for profile {stored.profile!r}, not {profile.id!r}"
+                )
+            ref: StackRef | None = StackRef(stored.compose)
+        else:
+            ref = profile.allowed_stack(self.config.workspace_root, stack)
         if stack and ref is None:
             listed = [
                 str(s.compose.relative_to(self.config.workspace_root))
@@ -222,6 +240,8 @@ class DesktopManager:
                         env=dict(wiring.env),
                         expires=int(desktop.expires),
                         egress_network=net[1] if profile.network == "allowlist" else None,
+                        agent=rules,
+                        sha256=stored.sha256 if stored else "",
                     )
                     await self.backend.start_stack(
                         desktop_id, profile, desktop.stack.compose, desktop.stack.project_dir
@@ -292,12 +312,88 @@ class DesktopManager:
             await self.destroy(desktop_id)
         return ended
 
-    def requires_approval(self, tool: str, *, desktop_id: str = "", profile_id: str = "") -> bool:
+    # ---- agent-written stacks (desktop-stacks.md §3) -----------------------------------------
+
+    def _agent_rules(self, profile: DesktopProfile) -> AgentStackRules:
+        if profile.agent_images is None:
+            raise DesktopError(
+                f"profile {profile.id!r} doesn't take agent-written stacks (no agent_stacks:)"
+            )
+        return AgentStackRules(profile.agent_images, profile.agent_build)
+
+    def propose_stack(
+        self,
+        profile_id: str,
+        name: str,
+        compose: str,
+        files: dict[str, str],
+        *,
+        run_id: str = "",
+    ) -> agent_stacks.StoredStack:
+        """Check an agent's stack against its profile and store it; starts nothing."""
+        profile = self.config.profiles.get(profile_id)
+        if profile is None:
+            known = ", ".join(sorted(self.config.profiles))
+            raise DesktopError(f"no desktop profile {profile_id!r}; the profiles are: {known}")
+        rules = self._agent_rules(profile)
+        try:
+            cleaned = agent_stacks.check_proposal(name, compose, files)
+        except agent_stacks.AgentStackError as exc:
+            raise DesktopError(str(exc)) from exc
+        # Plan it in a scratch copy, exactly as create will, so a refusal happens now with every
+        # reason, and the findings stored are the ones the person will read.
+        with tempfile.TemporaryDirectory(prefix="swarmkit-stack-check-") as tmp:
+            scratch = Path(tmp)
+            (scratch / agent_stacks.COMPOSE_NAME).write_text(compose, encoding="utf-8")
+            for path, text in cleaned.items():
+                (scratch / path).parent.mkdir(parents=True, exist_ok=True)
+                (scratch / path).write_text(text, encoding="utf-8")
+            try:
+                plan = plan_stack(
+                    scratch / agent_stacks.COMPOSE_NAME,
+                    desktop_id="desk-proposal",
+                    profile=profile,
+                    image="(the profile's desktop image)",
+                    labels={},
+                    env={},
+                    expires=0,
+                    egress_network="egress" if profile.network == "allowlist" else None,
+                    agent=rules,
+                    sha256=agent_stacks.content_hash(compose, cleaned),
+                )
+            except (StackError, yaml.YAMLError) as exc:
+                raise DesktopError(str(exc)) from exc
+        findings = tuple(
+            f.replace(agent_stacks.COMPOSE_NAME, f"{name}/{agent_stacks.COMPOSE_NAME}", 1)
+            for f in plan.findings
+        )
+        return agent_stacks.store(
+            self.config.workspace_root,
+            name=name,
+            profile=profile.id,
+            compose=compose,
+            files=cleaned,
+            findings=findings,
+            run_id=run_id,
+        )
+
+    def show_stack(self, ref: str) -> str:
+        try:
+            return agent_stacks.show(agent_stacks.load(self.config.workspace_root, ref))
+        except agent_stacks.AgentStackError as exc:
+            raise DesktopError(str(exc)) from exc
+
+    def requires_approval(
+        self, tool: str, *, desktop_id: str = "", profile_id: str = "", stack: str = ""
+    ) -> bool:
         """Whether the profile lists this action in ``approve:`` (resumable-approvals.md §6).
 
         ``desktop_create`` is judged by the profile it names; every other call by its desktop's.
-        An unknown desktop or profile answers False: the call then fails on its own terms.
+        An unknown desktop or profile answers False: the call then fails on its own terms. A
+        create from an agent-written stack always waits for a person (desktop-stacks.md §3).
         """
+        if tool == "desktop_create" and agent_stacks.is_agent_ref(stack):
+            return True
         action = tool.removeprefix("desktop_")
         if tool == "desktop_create":
             profile = self.config.profiles.get(profile_id)

@@ -131,6 +131,10 @@ demo-desktop-host-network:
 demo-desktop-stack:
     uv run python packages/runtime/demos/desktop_stack.py
 
+# An agent proposes a stack, a person approves it with the CLI, the desktop runs exactly it (#1183).
+demo-desktop-agent-stack:
+    uv run python packages/runtime/demos/desktop_agent_stack.py
+
 # Record the disposable-desktops guide's video into docs/site/img/desktops (#1165). Docker.
 demo-desktop-video:
     uv run python packages/runtime/demos/desktop_video.py

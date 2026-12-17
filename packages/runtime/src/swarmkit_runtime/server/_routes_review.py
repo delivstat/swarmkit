@@ -120,6 +120,9 @@ def _item_to_dict(item: ReviewItem) -> dict[str, Any]:
         "server": item.output.get("server", ""),
         "tool": item.output.get("tool", ""),
         "arguments": item.output.get("arguments", ""),
+        # What the person should read beyond the arguments: an agent-written desktop stack, every
+        # file included (desktop-stacks.md §3). Empty for any other call.
+        "details": item.output.get("details", ""),
         # Multi-party role-task fields. `resolved_by` mirrors `answer` under a name that says what
         # it holds for this kind — the identity that cast the resolution, empty while pending.
         "gate_id": item.output.get("gate_id", ""),

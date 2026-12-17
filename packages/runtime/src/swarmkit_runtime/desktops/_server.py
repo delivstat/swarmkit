@@ -257,11 +257,40 @@ async def desktop_rejected(desktop_id: str) -> str:
     return json.dumps({"on_reject": action, "message": message})
 
 
+@server.tool(annotations=_WRITE)
+async def desktop_stack_propose(
+    profile: str, name: str, compose: str, files: dict[str, str] | None = None
+) -> str:
+    """Propose a stack to run beside a desktop: a compose file with a service named "desktop"
+    (it may set only depends_on and environment) plus the services it needs, and any files they
+    use (build contexts, scripts, seed data) as {relative path: text}. Starts nothing. Returns a
+    reference for desktop_create(profile, stack=<reference>), which waits for a person to approve
+    it. A refusal lists every reason; fix them all and propose again."""
+    try:
+        stored = _mgr().propose_stack(profile, name, compose, files or {}, run_id=_calling_run())
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
+    return json.dumps(
+        {"ref": stored.ref, "sha256": stored.sha256, "findings": list(stored.findings)}
+    )
+
+
 @server.tool(annotations=_READ)
-async def desktop_approval(tool: str, desktop_id: str = "", profile: str = "") -> str:
+async def desktop_stack_show(ref: str) -> str:
+    """Show a proposed stack: its hash, what it asks for, and every file in it."""
+    try:
+        return _mgr().show_stack(ref)
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
+
+
+@server.tool(annotations=_READ)
+async def desktop_approval(
+    tool: str, desktop_id: str = "", profile: str = "", stack: str = ""
+) -> str:
     """Called by the SwarmKit runtime, not by agents: does this call need a person's approval
     under its profile's `approve:` list? Returns "strict" or ""."""
-    needed = _mgr().requires_approval(tool, desktop_id=desktop_id, profile_id=profile)
+    needed = _mgr().requires_approval(tool, desktop_id=desktop_id, profile_id=profile, stack=stack)
     return "strict" if needed else ""
 
 

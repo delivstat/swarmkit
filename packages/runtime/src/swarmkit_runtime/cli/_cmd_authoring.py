@@ -372,8 +372,15 @@ def review_show(
                     typer.echo(f"Comment:    {item.comment}")
                 typer.echo("Resolve with: swarmkit review resolve <id> --as <identity> --approve")
             else:
-                typer.echo(f"Output:   {json.dumps(item.output, indent=2)}")
+                output = dict(item.output)
+                details = str(output.pop("details", ""))
+                typer.echo(f"Output:   {json.dumps(output, indent=2)}")
                 typer.echo(f"Verdict:  {json.dumps(item.verdict, indent=2)}")
+                if details:
+                    # What the call will run, as the person should read it: an agent-written
+                    # desktop stack, every file included (desktop-stacks.md §3).
+                    typer.echo("What it will run:")
+                    typer.echo(details)
             return
     _stderr(f"Review item '{item_id}' not found.")
     raise typer.Exit(1)

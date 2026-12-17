@@ -1618,6 +1618,30 @@ class Stack1(BaseModel):
     )
 
 
+class Image1(RootModel[str]):
+    root: str = Field(..., min_length=1)
+
+
+class AgentStacks(BaseModel):
+    """
+    Lets agents propose their own stacks with desktop_stack_propose (desktop-stacks.md §3). Creating a desktop from one always waits for a person, who sees every file; privileges, capabilities, devices, host namespaces, outside mounts and unpinned images are refused. Not with network: host.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    images: list[Image1] | None = Field(
+        [],
+        description="The only images an agent's stack may run, exactly as written (pin them by digest: name@sha256:…).",
+        validate_default=True,
+    )
+    build: bool | None = Field(
+        False,
+        description="Whether an agent's stack may build images from Dockerfiles it proposes.",
+    )
+
+
 class DesktopProfile(BaseModel):
     """
     What a desktop may be. The agent names the profile; it never passes an image, a mount or a network rule.
@@ -1669,6 +1693,10 @@ class DesktopProfile(BaseModel):
     stacks: list[Stack1] | None = Field(
         None,
         description="Other compose files a desktop_create call may name (a skill pins one with implementation.arguments). A stack not listed here or in stack is refused.",
+    )
+    agent_stacks: AgentStacks | None = Field(
+        None,
+        description="Lets agents propose their own stacks with desktop_stack_propose (desktop-stacks.md §3). Creating a desktop from one always waits for a person, who sees every file; privileges, capabilities, devices, host namespaces, outside mounts and unpinned images are refused. Not with network: host.",
     )
 
 

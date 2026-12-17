@@ -43,6 +43,93 @@ _ASKS = (
 )  # fmt: skip
 
 
+@dataclass(frozen=True)
+class AgentStackRules:
+    """What a profile lets an agent's stack contain (``agent_stacks:``)."""
+
+    images: tuple[str, ...] = ()
+    build: bool = False
+
+
+#: The service settings an agent's stack may use; anything else is refused with its name. A
+#: closed list, because compose keeps growing ways to reach the host (desktop-stacks.md §3).
+_AGENT_SERVICE_KEYS = frozenset({
+    "image", "build", "command", "entrypoint", "environment", "env_file", "depends_on",
+    "healthcheck", "volumes", "working_dir", "user", "tmpfs", "labels", "restart", "stop_signal",
+    "stop_grace_period", "ulimits", "init", "read_only", "shm_size", "hostname", "expose",
+    "stdin_open", "tty", "mem_limit", "cpus", "secrets", "configs",
+    # replaced by the profile's network either way
+    "ports", "networks", "container_name",
+})  # fmt: skip
+_AGENT_BUILD_KEYS = frozenset({"context", "dockerfile", "dockerfile_inline", "args", "target"})
+_AGENT_TOP_KEYS = frozenset({"services", "volumes", "networks", "secrets", "configs", "name"})
+
+
+def agent_refusals(
+    data: dict[str, Any], rules: AgentStackRules, *, desktop_service: str = DESKTOP_SERVICE
+) -> list[str]:
+    """Every reason an agent-written compose document can't run, so one proposal can fix them all.
+
+    A build or a startup script runs inside containers; it escapes only through how they're run,
+    which is what this refuses: privileges, capabilities, devices, host namespaces, the Docker
+    socket, mounts from outside the stack and images the profile didn't pin.
+    """
+    out = _top_refusals(data)
+    declared = data.get("volumes") or {}
+    for name, raw in (data.get("services") or {}).items():
+        if name != desktop_service:
+            out += _service_refusals(str(name), raw or {}, rules, declared)
+    return out
+
+
+def _top_refusals(data: dict[str, Any]) -> list[str]:
+    out = [
+        f"top-level {key!r} isn't allowed in an agent's stack"
+        for key in sorted(set(data) - _AGENT_TOP_KEYS)
+        if not str(key).startswith("x-")
+    ]
+    for name, volume in (data.get("volumes") or {}).items():
+        extra = sorted(set(volume) - {"labels"}) if isinstance(volume, dict) else []
+        if extra:
+            out.append(f"volume {name!r}: only plain named volumes; not {', '.join(extra)}")
+    for key in ("secrets", "configs"):
+        for name, entry in (data.get(key) or {}).items():
+            if not isinstance(entry, dict) or set(entry) != {"file"}:
+                out.append(f"{key} {name!r}: only `file:` inside the stack's folder")
+    return out
+
+
+def _service_refusals(
+    name: str, svc: dict[str, Any], rules: AgentStackRules, declared: dict[str, Any]
+) -> list[str]:
+    out = [
+        f"service {name!r}: {key!r} isn't allowed in an agent's stack"
+        for key in sorted(set(svc) - _AGENT_SERVICE_KEYS)
+    ]
+    build = svc.get("build")
+    if build is not None and not rules.build:
+        out.append(f"service {name!r}: this profile doesn't allow building images")
+    elif isinstance(build, dict):
+        out += [
+            f"service {name!r}: build {key!r} isn't allowed"
+            for key in sorted(set(build) - _AGENT_BUILD_KEYS)
+        ]
+    elif build is None and svc.get("image") not in rules.images:
+        pinned = ", ".join(rules.images) or "none"
+        out.append(
+            f"service {name!r}: image {svc.get('image')!r} isn't one the profile pins ({pinned})"
+        )
+    for volume in svc.get("volumes") or ():
+        if isinstance(volume, dict):
+            if volume.get("type") not in ("bind", "volume", "tmpfs"):
+                out.append(f"service {name!r}: volume type {volume.get('type')!r} isn't allowed")
+        elif _bind_source(volume) is None and ":" in str(volume):
+            named = str(volume).split(":", 1)[0]
+            if named not in declared:
+                out.append(f"service {name!r}: volume {named!r} isn't declared in the file")
+    return out
+
+
 class StackError(ValueError):
     """A stack file the server won't run, with the reason."""
 
@@ -104,6 +191,19 @@ def _check_paths(base: Path, name: str, service: dict[str, Any]) -> list[str]:
     return mounts
 
 
+def _desktop_service(source: Path, services: dict[str, Any], service: str) -> dict[str, Any]:
+    desk = services.get(service)
+    if desk is None:
+        raise StackError(f"{source.name}: has no service {service!r}, the desktop's")
+    extra = sorted(set(desk) - _DESKTOP_KEYS)
+    if extra:
+        raise StackError(
+            f"{source.name}: the desktop service's image and settings come from the profile; "
+            f"it may only set depends_on and environment, not {', '.join(extra)}"
+        )
+    return dict(desk)
+
+
 def plan_stack(
     source: Path,
     *,
@@ -115,26 +215,33 @@ def plan_stack(
     env: dict[str, str],
     expires: int,
     egress_network: str | None,
+    agent: AgentStackRules | None = None,
+    sha256: str = "",
 ) -> StackPlan:
-    """Read and check an operator stack, and produce the compose document the server runs."""
+    """Read and check a stack, and produce the compose document the server runs.
+
+    ``agent`` set means an agent wrote it (desktop-stacks.md §3): everything in
+    :func:`agent_refusals` is refused rather than reported. ``sha256`` overrides the file's own
+    hash with the stored stack's, which also covers the files beside it.
+    """
     if profile.network == "host":
         raise StackError("a stack under network: host isn't supported yet (desktop-stacks.md §2)")
     text = source.read_text(encoding="utf-8")
-    sha = hashlib.sha256(text.encode()).hexdigest()
+    sha = sha256 or hashlib.sha256(text.encode()).hexdigest()
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or not isinstance(data.get("services"), dict):
         raise StackError(f"{source.name}: not a compose file with services")
+    if agent is not None:
+        refused = agent_refusals(data, agent, desktop_service=service)
+        if refused:
+            raise StackError(
+                "this stack can't run as written:\n- "
+                + "\n- ".join(refused)
+                + "\nFix every item and propose it again."
+            )
     base = source.parent.resolve()
     services: dict[str, Any] = {str(k): dict(v or {}) for k, v in data["services"].items()}
-    desk = services.get(service)
-    if desk is None:
-        raise StackError(f"{source.name}: has no service {service!r}, the desktop's")
-    extra = sorted(set(desk) - _DESKTOP_KEYS)
-    if extra:
-        raise StackError(
-            f"{source.name}: the desktop service's image and settings come from the profile; "
-            f"it may only set depends_on and environment, not {', '.join(extra)}"
-        )
+    desk = _desktop_service(source, services, service)
 
     findings: list[str] = []
     mounts: list[str] = []

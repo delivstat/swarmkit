@@ -742,10 +742,16 @@ class MCPClientManager:
         if tool_name in (DESKTOP_APPROVAL, DESKTOP_END_RUN, DESKTOP_REJECTED):
             return False
         args = arguments or {}
+        stack = str(args.get("stack", ""))
+        if tool_name == "desktop_create" and stack.startswith(AGENT_STACK_PREFIX):
+            # Structural (desktop-stacks.md §3): decided here, not by the server's answer, and no
+            # profile setting turns it off.
+            return True
         query = {
             "tool": tool_name,
             "desktop_id": str(args.get("desktop_id", "")),
             "profile": str(args.get("profile", "")),
+            "stack": stack,
         }
         try:
             response = await self.call_tool(server_id, DESKTOP_APPROVAL, query)
@@ -755,6 +761,25 @@ class MCPClientManager:
             _logger.warning("could not ask %s whether %s needs approval", server_id, tool_name)
             return True
         return raw.strip() == "strict"
+
+    async def desktop_approval_details(
+        self, server_id: str, tool_name: str, arguments: dict[str, Any] | None
+    ) -> str:
+        """What a person approving this desktop call should read beyond its arguments: for a
+        create from an agent-written stack, the whole stack (``desktop_stack_show``)."""
+        stack = str((arguments or {}).get("stack", ""))
+        if (
+            tool_name != "desktop_create"
+            or not stack.startswith(AGENT_STACK_PREFIX)
+            or not self.is_desktop_server(server_id)
+        ):
+            return ""
+        try:
+            response = await self.call_tool(server_id, "desktop_stack_show", {"ref": stack})
+            blocks = getattr(response.data, "content", None) or []
+            return next((getattr(b, "text", "") for b in blocks if getattr(b, "text", "")), "")
+        except Exception as exc:  # the person still sees the reference, and can refuse
+            return f"(could not load {stack} to show it: {exc})"
 
     async def desktop_rejected(self, server_id: str, desktop_id: str) -> tuple[str, str]:
         """Apply a desktop profile's ``on_reject``; ``(on_reject, message)``, keep on any error."""
@@ -896,6 +921,8 @@ def _idle_ttl_s() -> int:
 DESKTOP_END_RUN = "desktop_end_run"
 DESKTOP_REJECTED = "desktop_rejected"
 DESKTOP_APPROVAL = "desktop_approval"
+#: An agent-written stack's reference (desktops/_agent_stacks.py); its create always waits.
+AGENT_STACK_PREFIX = "agent:"
 DESKTOP_RUN_META = "swarmkit/run_id"
 
 _logger = logging.getLogger(__name__)

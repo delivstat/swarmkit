@@ -135,6 +135,7 @@ def test_a_strict_tool_call_is_its_own_kind_with_what_would_run(
     assert (item["provider"], item["server"], item["tool"]) == ("mcp", "notes", "append_note")
     assert item["arguments"] == '{"text": "hi"}'
     assert item["run_id"] == "run-1"
+    assert item["details"] == ""  # only an agent-written desktop stack carries any
     # The harness kinds are unchanged.
     assert client.get("/review/approval-1").json()["kind"] == "permission"
 
@@ -162,3 +163,26 @@ def test_the_resolver_prefers_the_session_identity() -> None:
         "alice@example.com"
     )
     assert _resolver(request(None), "i") == ""
+
+
+def test_a_tool_call_carries_what_it_will_run(client: TestClient, tmp_path: Path) -> None:
+    """desktop-stacks.md §3: an agent-written stack's create shows the whole stack."""
+    FileReviewQueue(tmp_path / "ws").submit(
+        ReviewItem(
+            id="mcp-stack",
+            topology_id="t",
+            agent_id="tester",
+            skill_id="mcp:desktops/desktop_create",
+            output={
+                "provider": "mcp",
+                "server": "desktops",
+                "tool": "desktop_create",
+                "arguments": '{"profile": "lab", "stack": "agent:lab-web@0123456789abcdef"}',
+                "details": "agent:lab-web@0123456789abcdef …\n--- compose.yaml\nservices: {}",
+            },
+            verdict={},
+            reason="agent 'tester' wants to call desktops/desktop_create (permission: strict)",
+            timestamp=datetime.now(tz=UTC),
+        )
+    )
+    assert "--- compose.yaml" in client.get("/review/mcp-stack").json()["details"]

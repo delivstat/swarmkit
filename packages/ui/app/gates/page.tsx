@@ -181,6 +181,16 @@ function GateCard({
 					<pre className="mt-2 max-h-60 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-xs">
 						{prettyArguments(gate.arguments)}
 					</pre>
+					{gate.details ? (
+						<>
+							{/* An agent-written stack: approving starts exactly this content, so
+							    every file is shown, not just the reference (desktop-stacks.md §3). */}
+							<p className="mt-3 text-xs font-medium">What it will run</p>
+							<pre className="mt-1 max-h-96 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-xs">
+								{gate.details}
+							</pre>
+						</>
+					) : null}
 					<Input
 						value={comment}
 						onChange={(e) => setComment(e.target.value)}

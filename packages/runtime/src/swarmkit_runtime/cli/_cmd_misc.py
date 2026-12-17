@@ -60,6 +60,41 @@ def desktop_server(
     run_server(workspace.resolve())
 
 
+@app.command(name="desktop-stacks")
+def desktop_stacks(
+    workspace: Annotated[
+        Path,
+        typer.Option("--workspace", "-w", help="The workspace the stacks were proposed in."),
+    ] = Path("."),
+    show: Annotated[
+        str | None,
+        typer.Option("--show", help="Print one stack in full: its hash, findings and every file."),
+    ] = None,
+) -> None:
+    """List the stacks agents proposed with desktop_stack_propose, newest first
+    (design/details/desktop-stacks.md §3). A desktop starts from one only after a person approves
+    the desktop_create that names it."""
+    from swarmkit_runtime.desktops import _agent_stacks  # noqa: PLC0415
+
+    root = workspace.resolve()
+    if show:
+        try:
+            typer.echo(_agent_stacks.show(_agent_stacks.load(root, show)))
+        except _agent_stacks.AgentStackError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        return
+    found = _agent_stacks.listed(root)
+    if not found:
+        typer.echo("No proposed stacks.")
+        return
+    for meta in found:
+        findings = meta.get("findings")
+        typer.echo(f"{meta['ref']}  profile {meta.get('profile')}  run {meta.get('run_id') or '-'}")
+        for line in findings[1:] if isinstance(findings, list) else []:
+            typer.echo(f"    {line}")
+
+
 # ---- docs-reader ---------------------------------------------------------
 
 
