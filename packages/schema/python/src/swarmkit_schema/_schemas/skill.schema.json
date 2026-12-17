@@ -138,7 +138,10 @@
             "type": { "const": "mcp_tool" },
             "server": { "type": "string", "minLength": 1 },
             "tool": { "type": "string", "minLength": 1 },
-            "arguments": { "type": "object" }
+            "arguments": {
+              "type": "object",
+              "description": "Pinned arguments: merged into every call to the tool and winning over the model's values, removed from the input schema the model sees, and recorded in the audit like any other input."
+            }
           }
         },
         {

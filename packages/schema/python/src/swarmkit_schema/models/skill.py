@@ -65,7 +65,10 @@ class Implementation1(BaseModel):
     type: Literal["mcp_tool"]
     server: str = Field(..., min_length=1)
     tool: str = Field(..., min_length=1)
-    arguments: dict[str, Any] | None = None
+    arguments: dict[str, Any] | None = Field(
+        None,
+        description="Pinned arguments: merged into every call to the tool and winning over the model's values, removed from the input schema the model sees, and recorded in the audit like any other input.",
+    )
 
 
 class Implementation2(BaseModel):

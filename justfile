@@ -119,6 +119,10 @@ demo-resumable-approvals:
 demo-desktop-hold:
     uv run python packages/runtime/demos/desktop_hold.py
 
+# A skill pins its tool's arguments: the model can't change them and isn't asked for them (#1183).
+demo-pinned-arguments:
+    uv run python packages/runtime/demos/pinned_arguments.py
+
 # Record the disposable-desktops guide's video into docs/site/img/desktops (#1165). Docker.
 demo-desktop-video:
     uv run python packages/runtime/demos/desktop_video.py

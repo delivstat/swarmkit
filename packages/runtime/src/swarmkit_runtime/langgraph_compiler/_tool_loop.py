@@ -648,7 +648,7 @@ async def _handle_skill_tool_calls(  # noqa: PLR0912, PLR0915
                 governance,
                 agent_id=agent.id,
                 skill_id=block.tool_name,
-                arguments=block.tool_input if isinstance(block.tool_input, dict) else {},
+                arguments=_audited_arguments(agent, block.tool_name, block.tool_input),
                 result=text_result or "",
                 duration_ms=_tc_dur,
                 decision="deny" if refused else "allow",
@@ -656,6 +656,17 @@ async def _handle_skill_tool_calls(  # noqa: PLR0912, PLR0915
             )
 
     return results if results else None
+
+
+def _audited_arguments(agent: ResolvedAgent, skill_id: str, tool_input: Any) -> dict[str, Any]:
+    """The arguments the call actually ran with: the model's, with the skill's pinned arguments
+    over them (desktop-stacks.md §2). Recording the model's alone would show a value the call
+    never used."""
+    from swarmkit_runtime.skills._pinned import pinned_arguments, with_pinned  # noqa: PLC0415
+
+    arguments = tool_input if isinstance(tool_input, dict) else {}
+    skill = next((s for s in agent.skills if s.id == skill_id), None)
+    return with_pinned(arguments, pinned_arguments(skill)) if skill is not None else arguments
 
 
 async def _record_skill_executed(
