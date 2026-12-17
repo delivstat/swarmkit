@@ -170,6 +170,10 @@ demo-desktop-agent provider="openrouter" model="moonshotai/kimi-k3":
 demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
     uv run python packages/runtime/demos/tool_image_live.py {{provider}} {{model}}
 
+# A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
+demo-ag-ui-desktop-stream:
+    uv run python packages/runtime/demos/ag_ui_desktop_stream.py
+
 # An AG-UI run that parks for an approval ends its stream; the CLI answers; it resumes (#1198).
 demo-ag-ui-parked-run:
     uv run python packages/runtime/demos/ag_ui_parked_run.py

@@ -15,6 +15,8 @@ response stream. Nothing bespoke runs here.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import time
 import uuid
@@ -22,9 +24,10 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ._ag_ui_tools import ToolCallTranslator
 from ._helpers import _get_runtime, _topology_reachable
 from ._jobs import JobStore
 from ._routes_jobs import _app_state_run_deps
@@ -141,18 +144,98 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
         run_id = (body.runId or job.id).strip() or job.id
-        return StreamingResponse(
-            _translate(job, thread_id=thread_id, run_id=run_id),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache, no-transform",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
+        return _sse(_translate(job, thread_id=thread_id, run_id=run_id, audit=_audit_store(rt)))
+
+    @app.post("/api/ag-ui/run/attach")
+    async def ag_ui_attach(body: AttachInput, request: Request) -> StreamingResponse:
+        """Stream a job that is already running, or finished, as `/api/ag-ui/run` streams a new
+        one: `RUN_STARTED`, its tool calls replayed from the audit log, then the job followed to
+        its end. A SwarmKit extension (AG-UI has no reattach) for a chat whose tab closed mid-task
+        or while an approval waits (dots-operator.md §4).
+
+        By job id, never by `threadId`: `/run` starts a new job on every message, and a client
+        reuses one thread for a whole conversation, so attaching by thread would turn the next
+        message into a replay of the last run.
+        """
+        job = await job_store.get(body.jobId)
+        if job is None:
+            raise HTTPException(
+                404,
+                f"no job {body.jobId!r} in this serve process. A job run by a worker, or before "
+                "serve restarted, can't be attached; read it with GET /events?run_id=<job id>.",
+            )
+        rt = _get_runtime(request)
+        thread_id = (body.threadId or _ulid_like()).strip() or _ulid_like()
+        run_id = (body.runId or job.id).strip() or job.id
+        return _sse(_translate(job, thread_id=thread_id, run_id=run_id, audit=_audit_store(rt)))
+
+    @app.get("/api/artifacts/raw/{ref:path}")
+    async def raw_artifact(ref: str, request: Request) -> Response:
+        """An artifact's bytes with its media type, so an `<img src>` can show a screenshot.
+
+        `GET /artifacts/{ref}` returns JSON with the content as text (base64 for an image), which
+        a browser can't display. Same store, same lookup, same auth; only the encoding differs.
+        """
+        store = getattr(request.app.state, "artifact_store", None)
+        if store is None:
+            raise HTTPException(status_code=503, detail="no artifact store is configured")
+        content = store.get(ref)
+        if content is None:
+            raise HTTPException(status_code=404, detail=f"No artifact at {ref!r}")
+        media_type = _IMAGE_TYPES.get(ref.rsplit(".", 1)[-1].lower()) if "." in ref else None
+        if media_type is None:
+            return Response(content, media_type="text/plain; charset=utf-8")
+        try:
+            data = base64.b64decode(content, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(500, f"artifact {ref!r} isn't a stored image") from exc
+        return Response(
+            data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"}
         )
 
 
-async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator[str]:
+#: Artifact extensions `GET /api/artifacts/raw` serves as images. A stored image is base64 text.
+_IMAGE_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
+
+
+class AttachInput(BaseModel):
+    """`POST /api/ag-ui/run/attach`: which job to stream, and the AG-UI ids to stream it under."""
+
+    jobId: str
+    threadId: str | None = None
+    runId: str | None = None
+
+
+def _audit_store(rt: Any) -> Any:
+    """The workspace's audit store, the same one `GET /events` reads; None if it can't open (the
+    stream then carries text only, as before)."""
+    try:
+        return rt.audit_provider_for(rt._workspace_root)
+    except Exception:
+        return None
+
+
+def _sse(events: AsyncGenerator[str]) -> StreamingResponse:
+    return StreamingResponse(
+        events,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _translate(
+    job: Any, *, thread_id: str, run_id: str, audit: Any = None
+) -> AsyncGenerator[str]:
     """Translate a job's string progress stream into AG-UI events.
 
     Shape of what we emit:
@@ -182,7 +265,9 @@ async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator
             "timestamp": _now_ms(),
             "runId": run_id,
             "threadId": thread_id,
-            "metadata": {"topology": job.topology},
+            # `runId` may be the client's, so the serve job travels too: Stop
+            # (`POST /jobs/{id}/stop`) and reattach (`/api/ag-ui/run/attach`) need it.
+            "metadata": {"topology": job.topology, "jobId": job.id},
         }
     )
     yield _event(
@@ -194,6 +279,7 @@ async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator
         }
     )
 
+    tools = ToolCallTranslator(message_id=message_id)
     sent = 0
     while True:
         current_events = job.events[sent:]
@@ -207,7 +293,12 @@ async def _translate(job: Any, *, thread_id: str, run_id: str) -> AsyncGenerator
                 }
             )
             sent += 1
+        for tool_event in await tools.poll(audit, job.id, now_ms=_now_ms()):
+            yield _event(tool_event)
         if job.status not in _LIVE:
+            # The run's last calls may be recorded after the poll above read the log.
+            for tool_event in await tools.poll(audit, job.id, now_ms=_now_ms()):
+                yield _event(tool_event)
             break
         await asyncio.sleep(0.3)
 

@@ -320,3 +320,202 @@ async def test_completed_and_failed_end_as_before() -> None:
     failed.error = "boom"
     error = (await _drain(failed))[-1]
     assert (error["type"], error["code"], error["message"]) == ("RUN_ERROR", "internal", "boom")
+
+
+# ---- tool calls and screenshots (dots-operator.md §1) ----------------------------------------
+
+
+def _row(
+    n: int, event_type: str, agent: str, payload: dict[str, object], skill: str | None = None
+) -> SimpleNamespace:
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415
+
+    return SimpleNamespace(
+        event_id=f"e{n}",
+        event_type=event_type,
+        agent_id=agent,
+        skill_id=skill,
+        payload=payload,
+        timestamp=datetime(2026, 12, 17, tzinfo=UTC) + timedelta(seconds=n),
+    )
+
+
+class _FakeAudit:
+    """`since_cursor` over a list, honouring `after` the way the store does."""
+
+    def __init__(self, rows: list[SimpleNamespace]) -> None:
+        self.rows = rows
+
+    async def since_cursor(self, *, after=None, run_id=None, limit=100, event_types=None):  # type: ignore[no-untyped-def]
+        start = 0
+        if after is not None:
+            start = next(i for i, r in enumerate(self.rows) if str(r.event_id) == after[1]) + 1
+        return self.rows[start : start + limit]
+
+
+def _executed(
+    n: int, agent: str, skill: str, inputs: dict[str, object], result: str
+) -> SimpleNamespace:
+    return _row(
+        n, "skill.executed", agent, {"inputs": inputs, "outputs": {"result": result}}, skill
+    )
+
+
+def _click(n: int, agent: str, refs: list[str]) -> SimpleNamespace:
+    shots = [
+        {
+            "ref": r,
+            "sha256": f"sha-{r.rsplit('/', 1)[-1][:5]}",
+            "bytes": 10,
+            "media_type": "image/png",
+        }
+        for r in refs
+    ]
+    return _row(
+        n,
+        "desktop.click",
+        agent,
+        {"desktop_id": "desk-1", "action": "click", "screenshots": shots},
+        "desktop-click",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_skill_call_becomes_an_ag_ui_tool_call() -> None:
+    from swarmkit_runtime.server._ag_ui_tools import ToolCallTranslator  # noqa: PLC0415
+
+    audit = _FakeAudit([_executed(1, "root", "lookup", {"q": "7193"}, "found it")])
+    events = await ToolCallTranslator(message_id="m1").poll(audit, "job-1", now_ms=1)
+    assert [e["type"] for e in events] == [
+        "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT",
+    ]  # fmt: skip
+    assert {e["toolCallId"] for e in events} == {"call-e1"}
+    assert events[0]["toolCallName"] == "lookup"
+    assert events[0]["parentMessageId"] == "m1"
+    assert json.loads(str(events[1]["delta"])) == {"q": "7193"}
+    assert events[3]["role"] == "tool"
+    assert events[3]["content"] == [{"type": "text", "text": "found it"}]
+
+
+@pytest.mark.asyncio
+async def test_a_desktop_call_carries_its_screenshot_as_an_image_url() -> None:
+    from swarmkit_runtime.server._ag_ui_tools import ToolCallTranslator  # noqa: PLC0415
+
+    ref = "job-1/desktop-screenshots/abc12.png"
+    audit = _FakeAudit([
+        _click(1, "root", [ref]),
+        _executed(2, "root", "desktop-click", {"x": 10, "y": 20}, "clicked"),
+    ])  # fmt: skip
+    result = (await ToolCallTranslator(message_id="m1").poll(audit, "job-1", now_ms=1))[-1]
+    image = result["content"][1]
+    assert image == {
+        "type": "image",
+        "source": {"type": "url", "value": f"/api/artifacts/raw/{ref}", "mimeType": "image/png"},
+        "metadata": {"sha256": "sha-abc12", "desktopId": "desk-1", "action": "click"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_screenshot_goes_to_its_own_agents_call_only() -> None:
+    from swarmkit_runtime.server._ag_ui_tools import ToolCallTranslator  # noqa: PLC0415
+
+    audit = _FakeAudit([
+        _click(1, "operator", ["job-1/desktop-screenshots/aaaaa.png"]),
+        _executed(2, "researcher", "lookup", {}, "unrelated"),
+        _executed(3, "operator", "desktop-click", {}, "clicked"),
+        _row(4, "desktop.run_ended", "operator", {"desktop_id": "desk-1"}),
+    ])  # fmt: skip
+    results = [
+        e for e in await ToolCallTranslator(message_id="m").poll(audit, "j", now_ms=1)
+        if e["type"] == "TOOL_CALL_RESULT"
+    ]  # fmt: skip
+    assert len(results) == 2
+    assert len(results[0]["content"]) == 1  # the researcher's call: text only
+    assert results[1]["content"][1]["type"] == "image"
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_only_moves_on_and_a_broken_store_costs_only_tool_calls() -> None:
+    from swarmkit_runtime.server._ag_ui_tools import ToolCallTranslator  # noqa: PLC0415
+
+    audit = _FakeAudit([_executed(1, "root", "lookup", {}, "a")])
+    tools = ToolCallTranslator(message_id="m")
+    assert len(await tools.poll(audit, "j", now_ms=1)) == 4
+    assert await tools.poll(audit, "j", now_ms=1) == []
+    audit.rows.append(_executed(2, "root", "lookup", {}, "b"))
+    assert [e["toolCallId"] for e in await tools.poll(audit, "j", now_ms=1)] == ["call-e2"] * 4
+
+    class _Broken:
+        async def since_cursor(self, **_: object) -> list[object]:
+            raise RuntimeError("store down")
+
+    assert await ToolCallTranslator(message_id="m").poll(_Broken(), "j", now_ms=1) == []
+    assert await ToolCallTranslator(message_id="m").poll(None, "j", now_ms=1) == []
+
+
+@pytest.mark.asyncio
+async def test_the_stream_carries_the_job_id_and_the_runs_tool_calls() -> None:
+    from swarmkit_runtime.server._routes_ag_ui import _translate  # noqa: PLC0415
+
+    job = _job("completed")
+    job.output = "done"
+    audit = _FakeAudit([_executed(1, "root", "lookup", {}, "a")])
+    frames = [f async for f in _translate(job, thread_id="t", run_id="client-run", audit=audit)]
+    events = _events("".join(frames))
+    assert events[0]["metadata"] == {"topology": "hello", "jobId": "job-1"}
+    assert [e["type"] for e in events if str(e["type"]).startswith("TOOL_CALL")] == [
+        "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT",
+    ]  # fmt: skip
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+# ---- GET /api/artifacts/raw ------------------------------------------------------------------
+
+
+def test_the_raw_route_serves_a_stored_screenshot_as_an_image(client: TestClient) -> None:
+    import base64  # noqa: PLC0415
+
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+    store = client.app.state.artifact_store  # type: ignore[attr-defined]
+    ref = store.put("run-9", "desktop-screenshots", base64.b64encode(png).decode(), name="ab.png")
+    response = client.get(f"/api/artifacts/raw/{ref}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == png
+
+
+def test_the_raw_route_serves_text_as_text_and_404s_a_missing_ref(client: TestClient) -> None:
+    store = client.app.state.artifact_store  # type: ignore[attr-defined]
+    ref = store.put("run-9", "stage", "plain words", name="notes.md")
+    response = client.get(f"/api/artifacts/raw/{ref}")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.text == "plain words"
+    assert client.get("/api/artifacts/raw/run-9/stage/nope.png").status_code == 404
+
+
+# ---- POST /api/ag-ui/run/attach --------------------------------------------------------------
+
+
+def test_attach_streams_an_existing_job_by_its_id(client: TestClient) -> None:
+    topology = _topology(client)
+    first = _events(
+        client.post(
+            "/api/ag-ui/run",
+            json={"threadId": "t1", "messages": [{"role": "user", "content": "hi"}],
+                  "context": {"topology": topology}},
+        ).text
+    )  # fmt: skip
+    job_id = first[0]["metadata"]["jobId"]  # type: ignore[index]
+    again = _events(
+        client.post("/api/ag-ui/run/attach", json={"jobId": job_id, "threadId": "t1"}).text
+    )
+    assert again[0]["type"] == "RUN_STARTED"
+    assert again[0]["metadata"]["jobId"] == job_id  # type: ignore[index]
+    assert again[-1]["type"] == "RUN_FINISHED"
+    assert len(client.get("/jobs").json()) == 1  # attaching started nothing
+
+
+def test_attach_to_an_unknown_job_is_a_404(client: TestClient) -> None:
+    response = client.post("/api/ag-ui/run/attach", json={"jobId": "no-such-job"})
+    assert response.status_code == 404
+    assert "GET /events?run_id=" in response.json()["detail"]
