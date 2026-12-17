@@ -73,6 +73,16 @@ _KINDS = {
 }
 
 
+def _resolver(request: Any, item_id: str) -> str:
+    """Who is answering, by the same rule as multi-party ``/resolve``: a fleet's signed assertion
+    of the person who clicked, else the authenticated caller. "" when the request carries neither
+    (the answer then reads "an operator"). Never taken from the request body (#1171)."""
+    asserted = _asserted_actor(request, item_id)
+    if asserted:
+        return asserted[0]
+    return str(getattr(getattr(request.state, "identity", None), "client_id", None) or "")
+
+
 def _kind(item: ReviewItem) -> str:
     """A `strict` tool call's item is keyed by its provider, not its skill id (which names the
     server and tool, so there's no fixed set to map): without this it rendered as `other`, with
@@ -483,7 +493,12 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         queue = _queue()
         item = _find(queue, item_id)
         _not_a_role_task(item, "approve")
-        queue.resolve(item.id, "approved", (body.comment if body else ""))
+        queue.resolve(
+            item.id,
+            "approved",
+            (body.comment if body else ""),
+            resolved_by=_resolver(request, item.id),
+        )
         await _resume_after_tool_answer(request, item)
         return _item_to_dict(_find(queue, item.id))
 
@@ -495,7 +510,12 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         queue = _queue()
         item = _find(queue, item_id)
         _not_a_role_task(item, "reject")
-        queue.resolve(item.id, "rejected", (body.comment if body else ""))
+        queue.resolve(
+            item.id,
+            "rejected",
+            (body.comment if body else ""),
+            resolved_by=_resolver(request, item.id),
+        )
         await _resume_after_tool_answer(request, item)
         return _item_to_dict(_find(queue, item.id))
 
@@ -517,7 +537,7 @@ def _register_review_routes(app: FastAPI, workspace_path: Path) -> None:  # noqa
         _not_a_role_task(item, "request changes on")
         if item.status != "pending":
             raise HTTPException(status_code=409, detail=f"review item {item.id} is {item.status}")
-        queue.request_changes(item.id, body.comment)
+        queue.request_changes(item.id, body.comment, resolved_by=_resolver(request, item.id))
         await _resume_after_tool_answer(request, item)
         return _item_to_dict(_find(queue, item.id))
 

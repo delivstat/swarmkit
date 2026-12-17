@@ -102,20 +102,33 @@ class FileReviewQueue:
         return True
 
     def resolve(
-        self, item_id: str, status: Literal["approved", "rejected"], comment: str = ""
+        self,
+        item_id: str,
+        status: Literal["approved", "rejected"],
+        comment: str = "",
+        *,
+        resolved_by: str = "",
     ) -> bool:
-        return self._write(item_id, {"status": status, "comment": comment})
+        """Approve or reject; ``resolved_by`` names who answered (the session identity over HTTP,
+        ``cli:<user>`` from the CLI), and is what an agent and the audit are told (#1171)."""
+        patch: dict[str, Any] = {"status": status, "comment": comment}
+        if resolved_by:
+            patch["resolved_by"] = resolved_by
+        return self._write(item_id, patch)
 
     def answer_input(self, item_id: str, answer: str, comment: str = "") -> bool:
         """Resolve a §6.3 input request with the operator's textual answer (approves + records)."""
         return self._write(item_id, {"status": "approved", "answer": answer, "comment": comment})
 
-    def request_changes(self, item_id: str, comment: str) -> bool:
+    def request_changes(self, item_id: str, comment: str, *, resolved_by: str = "") -> bool:
         """Not this, but something like it: the agent is told to change the call and try again
         (resumable-approvals.md §3). A change request names the change, so a comment is required."""
         if not comment.strip():
             raise ValueError("a change request needs a comment saying what to change")
-        return self._write(item_id, {"status": "changes-requested", "comment": comment})
+        patch: dict[str, Any] = {"status": "changes-requested", "comment": comment}
+        if resolved_by:
+            patch["resolved_by"] = resolved_by
+        return self._write(item_id, patch)
 
     def record_resolution(
         self,

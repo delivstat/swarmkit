@@ -26,6 +26,7 @@ from swarmkit_runtime.review import FileReviewQueue
 from swarmkit_runtime.review._multiparty import membership_error
 
 from ._app import app, author_app, review_app
+from ._cmd_observability import _local_identity
 from ._common import (
     _EXIT_RESOLUTION_ERROR,
     _EXIT_USAGE,
@@ -395,7 +396,7 @@ def review_approve(
     queue = FileReviewQueue(workspace_path.resolve())
     for item in queue.list_all():
         if item.id.startswith(item_id):
-            queue.resolve(item.id, "approved", comment)
+            queue.resolve(item.id, "approved", comment, resolved_by=_local_identity())
             note = f' — "{comment}"' if comment else ""
             typer.echo(f"✓ Approved {item.id[:8]}{note}")
             return
@@ -420,7 +421,7 @@ def review_reject(
     queue = FileReviewQueue(workspace_path.resolve())
     for item in queue.list_all():
         if item.id.startswith(item_id):
-            queue.resolve(item.id, "rejected", comment)
+            queue.resolve(item.id, "rejected", comment, resolved_by=_local_identity())
             note = f' — "{comment}"' if comment else ""
             typer.echo(f"✗ Rejected {item.id[:8]}{note}")
             return
@@ -456,7 +457,7 @@ def review_request_changes(
             if item.status != "pending":
                 _stderr(f"Review item {item.id[:8]} is already {item.status}.")
                 raise typer.Exit(1)
-            queue.request_changes(item.id, comment)
+            queue.request_changes(item.id, comment, resolved_by=_local_identity())
             typer.echo(f'↺ Changes requested on {item.id[:8]} — "{comment}"')
             return
     _stderr(f"Review item '{item_id}' not found.")

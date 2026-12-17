@@ -137,3 +137,28 @@ def test_a_strict_tool_call_is_its_own_kind_with_what_would_run(
     assert item["run_id"] == "run-1"
     # The harness kinds are unchanged.
     assert client.get("/review/approval-1").json()["kind"] == "permission"
+
+
+def test_an_answer_over_http_records_the_session_identity(client: TestClient) -> None:
+    """#1171: by the same rule as multi-party /resolve. Unauthenticated, that's `anonymous`."""
+    assert client.post("/review/approval-1/approve").json()["resolved_by"] == "anonymous"
+    assert client.post("/review/input-1/reject").json()["resolved_by"] == "anonymous"
+
+
+def test_an_identity_in_the_body_is_not_taken(client: TestClient) -> None:
+    resp = client.post("/review/approval-1/approve", json={"comment": "ok", "resolved_by": "boss"})
+    assert resp.json()["resolved_by"] == "anonymous"
+
+
+def test_the_resolver_prefers_the_session_identity() -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from swarmkit_runtime.server._routes_review import _resolver  # noqa: PLC0415
+
+    def request(identity: object) -> object:
+        return SimpleNamespace(headers={}, state=SimpleNamespace(identity=identity))
+
+    assert _resolver(request(SimpleNamespace(client_id="alice@example.com")), "i") == (
+        "alice@example.com"
+    )
+    assert _resolver(request(None), "i") == ""
