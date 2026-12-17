@@ -282,7 +282,13 @@ a public site, which waits for approval to create.
 3. **Tool calls and screenshots** (§1): `TOOL_CALL_*`, image parts, `metadata.jobId`, the raw
    artifact route, and **reattach** (§4).
 4. **Interrupts and resume** (§2): the interrupt outcome and `resume` on `/run`.
-5. **dots:** decoder, the desktop panel, approval cards, Stop, the Space pane (§5).
+5. **dots:** decoder, the desktop panel, approval cards, Stop, the Space pane (§5). Starts by
+   upgrading CopilotKit (1.77.0 → 1.93.0) and `@ag-ui/client` (1.0.1 → 1.0.5) **together**:
+   CopilotKit pins `@ag-ui/*` exactly (1.77.0 ships 1.0.1, 1.93.0 ships 1.0.5), so bumping one
+   alone loads two copies of the protocol. The protocol didn't change between 1.0.1 and 1.0.5
+   (`@ag-ui/core`'s `schemas.js` is byte-identical; the client dropped one null check; 1.0.4 made
+   `zod` a required peer). The runtime's events from slices 2–4 validate against 1.0.5's schemas
+   and pass its `verifyEvents`.
 6. **The Operator and Guide Dots,** demo-workspace profiles, a recording, docs (§6).
 
 Slices 2–4 are runtime changes with a version bump each. Slices 5–6 are dots only.
