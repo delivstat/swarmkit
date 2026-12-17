@@ -185,7 +185,7 @@ async def _execute_command(
         ),
     )
     if not allowed:
-        return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
+        return f"[skill:{skill.id}{DENIED_MARK}{reason}"
 
     assert pack is not None and spec is not None
 
@@ -353,7 +353,7 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
                 outcome="denied",
                 reason=reason,
             )
-        return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
+        return f"[skill:{skill.id}{DENIED_MARK}{reason}"
 
     if mcp_manager is None:
         return (

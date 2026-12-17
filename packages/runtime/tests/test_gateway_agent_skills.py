@@ -136,6 +136,7 @@ async def test_harness_call_refused_under_readonly_is_audited_as_a_denial(
         reset_agent_context(ctx_token)
         reset_current_run_id(run_token)
     assert "DENIED" in text and "readonly" in text
+    assert "[skill:ask-hello] DENIED: " in text and "]]" not in text  # one bracket (#1167)
     events = [e for e in rt._governance.events if e.skill_id == "agent__ask-hello"]  # type: ignore[attr-defined]
     assert events[-1].policy_decision == "deny"
     assert not [j for j in rt.store.list_jobs(limit=10) if j.topology == "hello"]
