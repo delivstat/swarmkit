@@ -11,6 +11,7 @@ from a model's input, so a typed ``; rm -rf /`` is text in an editor, not a comm
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import os
 import re
@@ -33,6 +34,9 @@ _DESKTOP_LAYER = (
     "ca-certificates procps"
 )
 _READY_TIMEOUT_S = 90.0
+# How long a profile's `start` programs get to show a window, and then to paint it (#1175).
+_DRAWN_TIMEOUT_S = 10.0
+_PAINT_S = 0.7
 _EXEC_TIMEOUT_S = 30.0
 
 
@@ -240,6 +244,21 @@ class ContainerBackend:
         session = await self._session_env(name)
         for argv in profile.start:
             await self._ok("exec", "-d", *session, name, *argv)
+        if profile.start:
+            await self._wait_drawn(name)
+
+    async def _wait_drawn(self, name: str) -> None:
+        """Wait until a started program shows a window, then give it a moment to paint, so the
+        screenshot `desktop_create` returns shows the app rather than an empty screen (#1175).
+        Bounded, and never an error: a program with no window still gets its desktop."""
+        with contextlib.suppress(BackendError):
+            await _run(
+                self.runtime, "exec", name,
+                "timeout", str(int(_DRAWN_TIMEOUT_S)),
+                "xdotool", "search", "--sync", "--onlyvisible", "--name", ".",
+                timeout=_DRAWN_TIMEOUT_S + 5,
+            )  # fmt: skip
+        await asyncio.sleep(_PAINT_S)
 
     async def _wait_ready(self, name: str) -> None:
         loop = asyncio.get_running_loop()
