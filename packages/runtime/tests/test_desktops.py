@@ -447,8 +447,10 @@ class TestRealDesktop:
         m = DesktopManager(cfg, backend)
         d = await m.create("editor-desk")
         try:
-            await asyncio.sleep(1)
-            assert (await backend.screenshot(d.id)).startswith(b"\x89PNG")
+            # #1175: the app is drawn by the time create returns, so the first look isn't empty
+            # (an empty 1024x700 frame is a few hundred bytes).
+            first = await backend.screenshot(d.id)
+            assert first.startswith(b"\x89PNG") and len(first) > 5_000, len(first)
             await backend.xdotool(d.id, "key", "--", "ctrl+End")
             await backend.xdotool(d.id, "type", "--delay", "20", "--", "Ada; $(id)")
             await backend.xdotool(d.id, "key", "--", "ctrl+s")
@@ -824,3 +826,32 @@ def test_an_unknown_action_in_approve_is_refused_by_the_schema(tmp_path: Path) -
     }
     with pytest.raises(Exception, match="rm"):
         validate("workspace", doc)
+
+
+@pytest.mark.asyncio
+async def test_create_waits_for_a_started_program_to_show_a_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1175: with `start` programs, start() waits (bounded) for a visible window; without, it
+    doesn't. A program that never shows one doesn't fail the desktop."""
+    import swarmkit_runtime.desktops._backend as backend_mod  # noqa: PLC0415
+
+    calls: list[tuple[str, ...]] = []
+
+    async def fake_run(runtime: str, *args: str, **_: object) -> tuple[int, bytes, str]:
+        calls.append(args)
+        if "xdotool" in args:
+            raise backend_mod.BackendError("docker exec timed out after 15s")
+        return 0, b"ready\nDBUS_SESSION_BUS_ADDRESS=unix:path=/x\n", ""
+
+    monkeypatch.setattr(backend_mod, "_run", fake_run)
+    monkeypatch.setattr(backend_mod, "_PAINT_S", 0)
+    backend = ContainerBackend("docker")
+    for start, waits in (([["mousepad"]], True), ([], False)):
+        calls.clear()
+        profile = DesktopProfile("p", "d", packages=("mousepad",), start=tuple(map(tuple, start)))
+        await backend.start("desk-1", profile, "img", labels={}, network_args=[], env={}, expires=0)
+        searched = [c for c in calls if "xdotool" in c]
+        assert bool(searched) is waits
+        if waits:
+            assert "--sync" in searched[0] and "--onlyvisible" in searched[0]
