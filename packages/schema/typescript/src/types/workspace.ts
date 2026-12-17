@@ -379,6 +379,17 @@ export interface Profile {
     on_reject?: OnReject;
     screen?:    Screen;
     /**
+     * A compose file the desktop comes up with by default: the desktop plus the services it
+     * needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and
+     * the stack goes with the desktop. Not with network: host.
+     */
+    stack?: PurpleStack;
+    /**
+     * Other compose files a desktop_create call may name (a skill pins one with
+     * implementation.arguments). A stack not listed here or in stack is refused.
+     */
+    stacks?: StackElement[];
+    /**
      * Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.
      */
     start?: Array<string[]>;
@@ -450,6 +461,35 @@ export type OnReject = "keep" | "destroy" | "stop";
 export interface Screen {
     height?: number;
     width?:  number;
+}
+
+/**
+ * A compose file the desktop comes up with by default: the desktop plus the services it
+ * needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and
+ * the stack goes with the desktop. Not with network: host.
+ */
+export interface PurpleStack {
+    /**
+     * A compose file inside the workspace; its relative paths resolve inside its folder.
+     */
+    compose: string;
+    /**
+     * The service in the file that is the desktop. Its image and settings come from the
+     * profile; the file may set only depends_on and environment for it.
+     */
+    desktop?: string;
+}
+
+export interface StackElement {
+    /**
+     * A compose file inside the workspace; its relative paths resolve inside its folder.
+     */
+    compose: string;
+    /**
+     * The service in the file that is the desktop. Its image and settings come from the
+     * profile; the file may set only depends_on and environment for it.
+     */
+    desktop?: string;
 }
 
 /**

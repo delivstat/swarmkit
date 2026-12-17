@@ -1580,6 +1580,44 @@ class File(BaseModel):
     to: str = Field(..., description="An absolute path in the desktop.", pattern="^/")
 
 
+class Stack(BaseModel):
+    """
+    A compose file the desktop comes up with by default: the desktop plus the services it needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and the stack goes with the desktop. Not with network: host.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    compose: str = Field(
+        ...,
+        description="A compose file inside the workspace; its relative paths resolve inside its folder.",
+        min_length=1,
+    )
+    desktop: str | None = Field(
+        "desktop",
+        description="The service in the file that is the desktop. Its image and settings come from the profile; the file may set only depends_on and environment for it.",
+        pattern="^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+    )
+
+
+class Stack1(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    compose: str = Field(
+        ...,
+        description="A compose file inside the workspace; its relative paths resolve inside its folder.",
+        min_length=1,
+    )
+    desktop: str | None = Field(
+        "desktop",
+        description="The service in the file that is the desktop. Its image and settings come from the profile; the file may set only depends_on and environment for it.",
+        pattern="^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+    )
+
+
 class DesktopProfile(BaseModel):
     """
     What a desktop may be. The agent names the profile; it never passes an image, a mount or a network rule.
@@ -1623,6 +1661,14 @@ class DesktopProfile(BaseModel):
     )
     files: list[File] | None = Field(
         None, description="Copied in when the desktop starts. Never a bind mount."
+    )
+    stack: Stack | None = Field(
+        None,
+        description="A compose file the desktop comes up with by default: the desktop plus the services it needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and the stack goes with the desktop. Not with network: host.",
+    )
+    stacks: list[Stack1] | None = Field(
+        None,
+        description="Other compose files a desktop_create call may name (a skill pins one with implementation.arguments). A stack not listed here or in stack is refused.",
     )
 
 

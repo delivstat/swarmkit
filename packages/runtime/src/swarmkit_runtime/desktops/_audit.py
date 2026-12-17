@@ -126,9 +126,11 @@ async def record_desktop_action(
     only the result knows."""
     args = dict(arguments or {})
     desktop_id = str(args.get("desktop_id", ""))
+    stack: Any = None
     if not desktop_id and tool_name == "desktop_create" and result_text.startswith("{"):
         try:
-            desktop_id = str(json.loads(result_text.split("\n[source:", 1)[0]).get("id", ""))
+            created = json.loads(result_text.split("\n[source:", 1)[0])
+            desktop_id, stack = str(created.get("id", "")), created.get("stack")
         except (json.JSONDecodeError, AttributeError):
             desktop_id = ""
     payload: dict[str, Any] = {
@@ -141,6 +143,8 @@ async def record_desktop_action(
             images or [], workspace_root=workspace_root, run_id=run_id
         ),
     }
+    if stack:
+        payload["stack"] = stack  # which compose file ran, its hash and what it asks for
     if reason:
         payload["reason"] = reason[:500]
     await _record(

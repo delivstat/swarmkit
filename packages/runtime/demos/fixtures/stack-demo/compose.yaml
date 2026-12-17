@@ -1,0 +1,13 @@
+# An operator-written desktop stack (desktop-stacks.md §2): the desktop plus a stand-in internal
+# app it needs. The desktop service's image and settings come from the profile; `ports` and
+# `networks` below are replaced by the profile's network, which the demo prints.
+services:
+  desktop:
+    depends_on: [crm]
+    environment:
+      CRM_URL: http://crm:8080
+  crm:
+    image: busybox:1.36
+    command: [httpd, -f, -p, "8080", -h, /www]
+    volumes: ["./www:/www:ro"]
+    ports: ["8080:8080"]

@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from ._backend import LABEL, DesktopBackend, RunningDesktop
 from ._profiles import DesktopProfile, DesktopsConfig
+from ._stack import StackPlan, plan_stack
 
 if TYPE_CHECKING:
     from swarmkit_runtime.executors._egress import EgressWiring
@@ -79,6 +80,8 @@ class Desktop:
     held_since: float | None = None
     #: The run that created it; "" when the call carried none (it then ends only by its limits).
     run_id: str = ""
+    #: The stack it came up with, if any: what ran, its hash and what it asks for.
+    stack: StackPlan | None = None
     _egress: AsyncExitStack = field(default_factory=AsyncExitStack, repr=False)
 
     def __post_init__(self) -> None:
@@ -156,11 +159,22 @@ class DesktopManager:
 
     # ---- lifecycle -------------------------------------------------------------------------
 
-    async def create(self, profile_id: str, *, run_id: str = "") -> Desktop:
+    async def create(self, profile_id: str, *, run_id: str = "", stack: str = "") -> Desktop:
         profile = self.config.profiles.get(profile_id)
         if profile is None:
             known = ", ".join(sorted(self.config.profiles))
             raise DesktopError(f"no desktop profile {profile_id!r}; the profiles are: {known}")
+        ref = profile.allowed_stack(self.config.workspace_root, stack)
+        if stack and ref is None:
+            listed = [
+                str(s.compose.relative_to(self.config.workspace_root))
+                for s in (profile.stack, *profile.stacks)
+                if s is not None
+            ]
+            raise DesktopError(
+                f"profile {profile.id!r} doesn't list the stack {stack!r}; "
+                f"its stacks: {', '.join(listed) or 'none'}"
+            )
         async with self._lock:
             running = await self.backend.running({L_WORKSPACE: self._workspace})
             if len(running) >= self.config.max_concurrent:
@@ -186,15 +200,32 @@ class DesktopManager:
                 wiring = await desktop._egress.enter_async_context(
                     self._egress(profile, desktop_id)
                 )
-                await self.backend.start(
-                    desktop_id,
-                    profile,
-                    image,
-                    labels=labels,
-                    network_args=wiring.network_args,
-                    env=wiring.env,
-                    expires=int(desktop.expires),
-                )
+                if ref is None:
+                    await self.backend.start(
+                        desktop_id,
+                        profile,
+                        image,
+                        labels=labels,
+                        network_args=wiring.network_args,
+                        env=wiring.env,
+                        expires=int(desktop.expires),
+                    )
+                else:
+                    net = wiring.network_args
+                    desktop.stack = plan_stack(
+                        ref.compose,
+                        service=ref.desktop,
+                        desktop_id=desktop_id,
+                        profile=profile,
+                        image=image,
+                        labels=labels,
+                        env=dict(wiring.env),
+                        expires=int(desktop.expires),
+                        egress_network=net[1] if profile.network == "allowlist" else None,
+                    )
+                    await self.backend.start_stack(
+                        desktop_id, profile, desktop.stack.compose, desktop.stack.project_dir
+                    )
             except Exception as exc:
                 # Whatever failed (the image build, the egress proxy, the start), nothing half-made
                 # is left behind, and the agent gets one readable reason.

@@ -127,6 +127,10 @@ demo-pinned-arguments:
 demo-desktop-host-network:
     uv run python packages/runtime/demos/desktop_host_network.py
 
+# A desktop that comes up with an operator-written compose stack (#1183). Docker.
+demo-desktop-stack:
+    uv run python packages/runtime/demos/desktop_stack.py
+
 # Record the disposable-desktops guide's video into docs/site/img/desktops (#1165). Docker.
 demo-desktop-video:
     uv run python packages/runtime/demos/desktop_video.py

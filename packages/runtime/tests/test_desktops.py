@@ -74,6 +74,7 @@ class FakeBackend:
         self.fail_start = False
         #: The guest's own clock: name → (expires, held_remaining).
         self.clocks: dict[str, tuple[int, int | None]] = {}
+        self.stacks: dict[str, dict[str, Any]] = {}
 
     async def prepare(self, profile: DesktopProfile) -> str:
         return "swarmkit-desktop:fake"
@@ -93,6 +94,16 @@ class FakeBackend:
             raise BackendError("no space left on device")
         self.containers[name] = {**labels, "_network": " ".join(network_args)}
         self.clocks[name] = (expires, None)
+
+    async def start_stack(
+        self, name: str, profile: DesktopProfile, compose: Mapping[str, Any], project_dir: Path
+    ) -> None:
+        if self.fail_start:
+            raise BackendError("compose up failed")
+        desk = next(v for v in compose["services"].values() if v.get("container_name") == name)
+        self.containers[name] = {**desk["labels"], "_stack": "1"}
+        self.stacks[name] = dict(compose)
+        self.clocks[name] = (int(desk["environment"]["DESKTOP_EXPIRES"]), None)
 
     async def set_clock(self, name: str, expires: int, held_remaining: int | None = None) -> None:
         self.clocks[name] = (expires, held_remaining)
