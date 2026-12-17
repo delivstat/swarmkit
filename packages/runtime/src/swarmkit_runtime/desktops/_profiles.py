@@ -27,6 +27,14 @@ class DesktopFile:
 
 
 @dataclass(frozen=True)
+class StackRef:
+    """A compose file in the workspace and the service in it that is the desktop."""
+
+    compose: Path  # resolved, and inside the workspace
+    desktop: str = "desktop"
+
+
+@dataclass(frozen=True)
 class DesktopProfile:
     id: str
     description: str
@@ -48,6 +56,22 @@ class DesktopProfile:
     network: str = "deny"
     allow: tuple[str, ...] = ()
     files: tuple[DesktopFile, ...] = ()
+    #: The compose file a desktop of this profile comes up with by default (desktop-stacks.md §2).
+    stack: StackRef | None = None
+    #: Other stacks a call may name (a skill pins one with `implementation.arguments`).
+    stacks: tuple[StackRef, ...] = ()
+
+    def allowed_stack(self, root: Path, name: str) -> StackRef | None:
+        """The stack a call asked for, if this profile lists it; ``""`` means the default."""
+        if not name:
+            return self.stack
+        try:
+            wanted = _inside(root, name)
+        except DesktopsConfigError:
+            return None
+        return next(
+            (s for s in (self.stack, *self.stacks) if s is not None and s.compose == wanted), None
+        )
 
     @property
     def max_lifetime(self) -> int:
@@ -71,6 +95,10 @@ class DesktopsConfig:
     workspace_root: Path
     max_concurrent: int
     profiles: dict[str, DesktopProfile]
+
+
+def _stack_ref(root: Path, raw: dict[str, Any]) -> StackRef:
+    return StackRef(_inside(root, str(raw["compose"])), str(raw.get("desktop") or "desktop"))
 
 
 def _inside(root: Path, rel: str) -> Path:
@@ -103,6 +131,12 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         raise DesktopsConfigError(
             f"desktop profile {raw['id']!r} has network: allowlist but no hosts in allow"
         )
+    stack = _stack_ref(root, raw["stack"]) if raw.get("stack") else None
+    stacks = tuple(_stack_ref(root, s) for s in raw.get("stacks") or ())
+    if network == "host" and (stack or stacks):
+        raise DesktopsConfigError(
+            f"desktop profile {raw['id']!r}: a stack under network: host isn't supported yet"
+        )
     if network == "host" and allow:
         raise DesktopsConfigError(
             f"desktop profile {raw['id']!r} has network: host, which reaches everything the host "
@@ -125,6 +159,8 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
+        stack=stack,
+        stacks=stacks,
     )
 
 

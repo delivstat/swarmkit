@@ -2202,6 +2202,51 @@
             }
           },
           "description": "Copied in when the desktop starts. Never a bind mount."
+        },
+        "stack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "compose"
+          ],
+          "properties": {
+            "compose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A compose file inside the workspace; its relative paths resolve inside its folder."
+            },
+            "desktop": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "default": "desktop",
+              "description": "The service in the file that is the desktop. Its image and settings come from the profile; the file may set only depends_on and environment for it."
+            }
+          },
+          "description": "A compose file the desktop comes up with by default: the desktop plus the services it needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and the stack goes with the desktop. Not with network: host."
+        },
+        "stacks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "compose"
+            ],
+            "properties": {
+              "compose": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A compose file inside the workspace; its relative paths resolve inside its folder."
+              },
+              "desktop": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "default": "desktop",
+                "description": "The service in the file that is the desktop. Its image and settings come from the profile; the file may set only depends_on and environment for it."
+              }
+            }
+          },
+          "description": "Other compose files a desktop_create call may name (a skill pins one with implementation.arguments). A stack not listed here or in stack is refused."
         }
       }
     }

@@ -103,17 +103,25 @@ async def desktop_profiles() -> str:
 
 
 @server.tool(annotations=_WRITE)
-async def desktop_create(profile: str) -> Content:
+async def desktop_create(profile: str, stack: str = "") -> Content:
     """Start a new desktop from a profile (see desktop_profiles). Returns its id and a
-    screenshot. It is destroyed when you call desktop_destroy, or at its time limit."""
+    screenshot. It is destroyed when you call desktop_destroy, or at its time limit.
+    stack: a compose file the profile lists, to bring up with the desktop; empty for the
+    profile's default."""
     try:
-        d = await _mgr().create(profile, run_id=_calling_run())
-        info = {
+        d = await _mgr().create(profile, run_id=_calling_run(), stack=stack)
+        info: dict[str, Any] = {
             "id": d.id,
             "profile": d.profile.id,
             "screen": f"{d.profile.width}x{d.profile.height}",
             "expires_in_seconds": int(d.expires - d.created),
         }
+        if d.stack is not None:
+            info["stack"] = {
+                "file": d.stack.source.name,
+                "sha256": d.stack.sha256,
+                "summary": list(d.stack.findings),
+            }
         return [_text(info), await _shot(d.id)]
     except DesktopError as exc:
         return _error(exc)

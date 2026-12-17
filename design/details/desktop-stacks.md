@@ -163,6 +163,18 @@ An ordinary compose file. The desktop server owns one service in it, the one `de
 - **Pausing:** a pending approval pauses the stack's clock the way it pauses a desktop's (#1172);
   the clock lives in the desktop service.
 
+*As built (runtime 1.279.0):*
+- **The stack must be listed.** A call names a stack by path, and it runs only if the profile
+  lists it in `stack` or `stacks`. A pinned skill argument alone isn't enough: an agent that can
+  write files into the workspace could otherwise point an unpinned call at a file it wrote, which
+  is §3's job, with its own approval.
+- **Up and down:** the rewritten file goes to `docker compose -f -` on stdin, with
+  `--project-directory` the stack's folder, so nothing is written to disk. The desktop service's
+  container is named the desktop's id, so every other tool reaches it unchanged. Removal looks for
+  containers labelled `swarmkit.stack-of=<id>` and runs `compose down -v` if there are any, so the
+  reaper, the sweep and process exit handle stacks without knowing about them.
+- **Not yet:** `network: host` with a stack (the table's last row) is refused at load.
+
 ### Network modes for a stack
 
 | Profile `network` | The stack's network |

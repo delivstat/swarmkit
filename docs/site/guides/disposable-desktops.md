@@ -87,7 +87,7 @@ one).
 | Tool | Reads or writes | Does |
 | --- | --- | --- |
 | `desktop_profiles()` | read | Lists the profiles: what's installed, the screen, the network and the time limit |
-| `desktop_create(profile)` | write | Starts a desktop; returns its id, screen size and a screenshot |
+| `desktop_create(profile, stack="")` | write | Starts a desktop, with a stack the profile lists if named; returns its id, screen size, any stack summary and a screenshot |
 | `desktop_list()` | read | This server's desktops and the time each has left |
 | `desktop_screenshot(desktop_id)` | read | A PNG of the screen |
 | `desktop_click(desktop_id, x, y, button?, double?)` | write | Clicks at screenshot pixels |
@@ -179,6 +179,62 @@ the host's own network:
 
 Only a profile sets this, never an agent. For something narrower than the whole host network,
 use `allowlist` for web hosts.
+
+## A desktop with the services it needs: stacks
+
+When the app on the desktop needs other things running (a database with seed data, the app's own
+backend, a mock API), a profile can name a compose file that brings them up with the desktop:
+
+```yaml
+    - id: crm-desk
+      description: A desktop with the CRM it tests. No network.
+      stack: { compose: stacks/crm/compose.yaml }      # desktop: <service> if it isn't "desktop"
+      stacks: [{ compose: stacks/crm/with-mail.yaml }] # others a call may name
+```
+
+```yaml
+# stacks/crm/compose.yaml
+services:
+  desktop:                       # the desktop: only depends_on and environment are yours
+    depends_on: [crm]
+    environment: { CRM_URL: http://crm:8080 }
+  crm:
+    image: example/crm:2.4
+    volumes: ["./seed:/seed:ro"]
+```
+
+- **The desktop service is the server's.** Its image, user, limits and time limit come from the
+  profile; the file only says what it depends on and adds environment. Anything else set on it
+  is refused.
+- **Networks are the profile's.** Every service's `networks`, `network_mode` and `ports` are
+  replaced: under `deny` the stack shares one internal network and nothing reaches out; under
+  `allowlist` only the desktop also gets the egress proxy. `network: host` with a stack isn't
+  supported yet.
+- **Paths stay in the stack's folder:** build contexts, bind mounts, `env_file`, `secrets` and
+  `configs`. `container_name` is dropped so two desktops from one file don't collide.
+- **Everything else is yours.** You wrote the file and can already run anything on the host, so
+  the rest of compose works. What it asks for (privileges, capabilities, devices…) is listed in
+  `desktop_create`'s result and in the `desktop.create` audit event, with the file's hash.
+- **Choosing a stack:** `desktop_create(profile, stack="")` uses the profile's default; a call may
+  name any stack in `stacks`, nothing else. To give an agent one particular stack without letting
+  it choose, pin it in a skill:
+
+  ```yaml
+  implementation:
+    type: mcp_tool
+    server: desktops
+    tool: desktop_create
+    arguments: { profile: crm-desk, stack: stacks/crm/with-mail.yaml }  # the model can't change these
+  ```
+
+- **It all goes together.** Destroying the desktop, its time limit, its run ending and the startup
+  sweep run `docker compose down -v` on the stack, volumes included.
+- **The one gap:** the desktop container still stops itself at its time limit with no SwarmKit
+  process alive, but the stack's other services can't, because stopping them needs the Docker
+  API. They're removed by the next desktop server's startup sweep, so a crash followed by no
+  server at all leaves them running.
+
+`just demo-desktop-stack` brings one up on Docker and shows the summary above.
 
 ## What the audit log shows
 

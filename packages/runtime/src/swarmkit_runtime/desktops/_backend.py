@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -21,9 +22,10 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from ._profiles import DesktopProfile
+from ._stack import STACK_OF
 
 LABEL = "swarmkit.desktop"
 _IMAGE_PREFIX = "swarmkit-desktop"
@@ -34,6 +36,8 @@ _DESKTOP_LAYER = (
     "ca-certificates procps"
 )
 _READY_TIMEOUT_S = 90.0
+#: A stack may pull images and wait for health checks.
+_STACK_UP_TIMEOUT_S = 600.0
 # How long a profile's `start` programs get to show a window, and then to paint it (#1175).
 _DRAWN_TIMEOUT_S = 10.0
 _PAINT_S = 0.7
@@ -99,6 +103,10 @@ class DesktopBackend(Protocol):
         expires: int,
     ) -> None: ...
 
+    async def start_stack(
+        self, name: str, profile: DesktopProfile, compose: Mapping[str, Any], project_dir: Path
+    ) -> None: ...
+
     async def set_clock(self, name: str, expires: int, held_remaining: int | None = None) -> None:
         """Move the guest's end; ``held_remaining`` marks it kept for a parked run, None clears."""
         ...
@@ -118,6 +126,14 @@ class DesktopBackend(Protocol):
     def remove_now(self, names: Sequence[str]) -> None: ...
 
     async def running(self, label_filters: Mapping[str, str]) -> list[RunningDesktop]: ...
+
+
+def _stack_ps(name: str) -> tuple[str, ...]:
+    return ("ps", "-aq", "--filter", f"label={STACK_OF}={name}")
+
+
+def _stack_down(name: str) -> tuple[str, ...]:
+    return ("compose", "-p", name, "down", "-v", "--remove-orphans", "-t", "5")
 
 
 def container_runtime() -> str:
@@ -238,6 +254,23 @@ class ContainerBackend:
         args += [*network_args, image]
         await self._ok(*args)
         await self._ok("start", name)
+        await self._settle(name, profile)
+
+    async def start_stack(
+        self, name: str, profile: DesktopProfile, compose: Mapping[str, Any], project_dir: Path
+    ) -> None:
+        """Bring up a stack (desktop-stacks.md §2): compose project ``name``, the desktop service
+        named ``name`` too, so every other call addresses it exactly like a single desktop."""
+        document = json.dumps(compose).encode()  # JSON is YAML; nothing is written to disk
+        await self._ok(
+            "compose", "-p", name, "--project-directory", str(project_dir), "-f", "-",
+            "up", "-d", "--wait", "--quiet-pull",
+            stdin=document, timeout=_STACK_UP_TIMEOUT_S,
+        )  # fmt: skip
+        await self._settle(name, profile)
+
+    async def _settle(self, name: str, profile: DesktopProfile) -> None:
+        """Wait for the session, copy the profile's files in and start its programs."""
         await self._wait_ready(name)
         for item in profile.files:
             parent = item.target.rsplit("/", 1)[0] or "/"
@@ -314,14 +347,29 @@ class ContainerBackend:
         await self._ok("exec", name, "xdotool", *args)
 
     async def remove(self, name: str) -> None:
+        # A stack's services carry swarmkit.stack-of=<desktop>; if there are any, the whole compose
+        # project goes, volumes and network included. Otherwise it's one container.
+        code, out, _err = await _run(self.runtime, *_stack_ps(name))
+        if code == 0 and out.strip():
+            await _run(self.runtime, *_stack_down(name), timeout=_STACK_UP_TIMEOUT_S)
         await _run(self.runtime, "rm", "-f", name)
 
     def remove_now(self, names: Sequence[str]) -> None:
         """Synchronous removal, for process exit, when there is no event loop to run on."""
-        if names:
-            subprocess.run(
-                [self.runtime, "rm", "-f", *names], capture_output=True, check=False, timeout=60
+        if not names:
+            return
+        for name in names:
+            found = subprocess.run(
+                [self.runtime, *_stack_ps(name)], capture_output=True, check=False, timeout=30
             )
+            if found.returncode == 0 and found.stdout.strip():
+                subprocess.run(
+                    [self.runtime, *_stack_down(name)], capture_output=True, check=False,
+                    timeout=_STACK_UP_TIMEOUT_S,
+                )  # fmt: skip
+        subprocess.run(
+            [self.runtime, "rm", "-f", *names], capture_output=True, check=False, timeout=60
+        )
 
     async def running(self, label_filters: Mapping[str, str]) -> list[RunningDesktop]:
         args = ["ps", "-a", "--format", "{{.Names}}\t{{.Labels}}"]
