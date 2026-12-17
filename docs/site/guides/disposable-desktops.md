@@ -5,9 +5,9 @@ and destroy it. Use it for work that needs a GUI: an app with no API, a form, or
 something looks like on screen. Added in runtime 1.275.0. The design is
 `design/details/disposable-desktops.md`.
 
-<video controls preload="none" playsinline muted poster="../img/desktops/desktop-demo.png" style="width:100%;border-radius:8px">
-  <source src="../img/desktops/desktop-demo.mp4" type="video/mp4">
-  <a href="../img/desktops/desktop-demo.mp4">Download the video (MP4)</a>
+<video controls preload="none" playsinline muted poster="../../img/desktops/desktop-demo.png" style="width:100%;border-radius:8px">
+  <source src="../../img/desktops/desktop-demo.mp4" type="video/mp4">
+  <a href="../../img/desktops/desktop-demo.mp4">Download the video (MP4)</a>
 </video>
 
 *An agent creates a desktop, clicks into the editor and types a note. Its Ctrl+S is on the
