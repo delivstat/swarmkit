@@ -26,7 +26,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from swarmkit_runtime.review import FileReviewQueue
 
@@ -55,10 +55,25 @@ _LIVE = frozenset({"queued", "pending", "running"})
 
 class _Message(BaseModel):
     """One AG-UI message in `RunAgentInput.messages`. Open shape — the client picks the role
-    vocabulary. v1 reads only the trailing user turn; see handoff guide §9 Gotcha 2."""
+    vocabulary. v1 reads only the trailing user turn; see handoff guide §9 Gotcha 2.
+
+    `content` is whatever the spec allows: a string, a list of content parts (a user's text and
+    images; a tool result's text and screenshots), or absent (an assistant turn that only called
+    tools). A client sends its whole history back, so all three arrive after the first tool call
+    (#1200). Only the text is read."""
+
+    model_config = ConfigDict(extra="allow")
 
     role: str
-    content: str = ""
+    content: str | list[Any] | None = None
+
+    def text(self) -> str:
+        if isinstance(self.content, str):
+            return self.content
+        if isinstance(self.content, list):
+            parts = [p.get("text") for p in self.content if isinstance(p, dict)]
+            return "\n".join(t for t in parts if isinstance(t, str) and t)
+        return ""
 
 
 class RunAgentInput(BaseModel):
@@ -69,11 +84,30 @@ class RunAgentInput(BaseModel):
     runId: str | None = None
     messages: list[_Message] = Field(default_factory=list)
     tools: list[dict[str, Any]] = Field(default_factory=list)
-    context: dict[str, Any] = Field(default_factory=dict)
+    #: The spec's list of `{description, value}` entries, or the dict older callers (and dots
+    #: before 0.2) send. Read through `context_value`.
+    context: dict[str, Any] | list[Any] = Field(default_factory=dict)
     #: AG-UI's answers to a parked run's interrupts. When present, the request continues that run
     #: instead of starting one (dots-operator.md §2).
     resume: list[ResumeEntry] | None = None
     state: dict[str, Any] = Field(default_factory=dict)
+
+
+#: The context entries SwarmKit reads, by the spec's `description`; a dict uses the bare key.
+CONTEXT_PREFIX = "swarmkit."
+
+
+def context_value(context: dict[str, Any] | list[Any], key: str) -> str:
+    """`context.<key>` from a dict, or the entry described `swarmkit.<key>` (or just `<key>`)
+    from the spec's list. Empty when absent."""
+    if isinstance(context, dict):
+        return str(context.get(key, "") or "").strip()
+    for entry in context:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("description") in (f"{CONTEXT_PREFIX}{key}", key):
+            return str(entry.get("value", "") or "").strip()
+    return ""
 
 
 def _now_ms() -> int:
@@ -105,9 +139,13 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         """
         if body.resume:
             return await _continue_from_chat(body, request, job_store)
-        topology_name = str(body.context.get("topology", "")).strip()
+        topology_name = context_value(body.context, "topology")
         if not topology_name:
-            raise HTTPException(400, "context.topology is required")
+            raise HTTPException(
+                400,
+                "context.topology is required: a context entry described 'swarmkit.topology' "
+                "(or, in a dict, the key 'topology')",
+            )
 
         rt = _get_runtime(request)
         if not _topology_reachable(rt, topology_name):
@@ -117,7 +155,7 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         # v1 reads only the trailing user turn; the rest is logged but not forwarded. See the
         # handoff guide's Gotcha 2 for the rationale.
         last_user = next(
-            (m.content for m in reversed(body.messages) if m.role == "user" and m.content),
+            (m.text() for m in reversed(body.messages) if m.role == "user" and m.text()),
             "",
         )
 
@@ -128,7 +166,7 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         # a scope broader than one thread — e.g. a Space in the dots app, where every
         # Dot the user chats with inside the Space should group under one id. See
         # design/details/spaces-pattern.md.
-        caller_corr = str(body.context.get("correlation_id", "")).strip()
+        caller_corr = context_value(body.context, "correlation_id")
         correlation_id = caller_corr or thread_id
         labels = {"ag_ui.thread_id": thread_id}
         if caller_corr:
