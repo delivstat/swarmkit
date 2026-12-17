@@ -22,7 +22,8 @@ interface AgUiRunInput {
 	runId?: string;
 	messages?: unknown[];
 	tools?: unknown[];
-	context?: Record<string, unknown>;
+	context?: Record<string, unknown> | unknown[];
+	resume?: unknown[];
 	state?: Record<string, unknown>;
 	forwardedProps?: Record<string, unknown>;
 }
@@ -49,9 +50,12 @@ export async function POST(req: NextRequest): Promise<Response> {
 		extraContext.correlation_id = `space:${spaceId.trim()}`;
 	}
 
+	// AG-UI defines `context` as a list of {description, value}; serve reads a dict (#1200). Keep
+	// a dict's keys, and drop list entries until serve reads them.
+	const given = body.context && !Array.isArray(body.context) ? body.context : {};
 	const forwarded = {
 		...body,
-		context: { ...(body.context ?? {}), ...extraContext },
+		context: { ...given, ...extraContext },
 	};
 
 	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
@@ -61,7 +65,12 @@ export async function POST(req: NextRequest): Promise<Response> {
 		body: JSON.stringify(forwarded),
 	});
 	if (!upstream.ok || !upstream.body) {
-		return NextResponse.json({ error: "upstream_error", status: upstream.status }, { status: 502 });
+		// Pass serve's reason through: a refused resume says why (already answered, wrong run…).
+		const detail = await upstream.text().catch(() => "");
+		return NextResponse.json(
+			{ error: "upstream_error", status: upstream.status, detail: detail.slice(0, 2000) },
+			{ status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502 },
+		);
 	}
 	return new Response(upstream.body, {
 		headers: {

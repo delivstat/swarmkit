@@ -7,6 +7,7 @@ import {
 	ChartNoAxesColumn,
 	Folder,
 	GitFork,
+	Monitor,
 	Plug,
 	Plus,
 	Reply,
@@ -21,6 +22,7 @@ const ICONS: Record<string, React.ElementType> = {
 	"mail-reply": Reply,
 	github: GitFork,
 	sparkles: Sparkles,
+	monitor: Monitor,
 };
 
 const UTILITY_LINKS: Array<{ href: string; label: string; icon: React.ElementType }> = [
