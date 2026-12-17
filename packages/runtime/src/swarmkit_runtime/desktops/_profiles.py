@@ -56,7 +56,10 @@ class DesktopProfile:
 
     def summary(self) -> str:
         """One line an agent reads when choosing a profile."""
-        net = "no network" if self.network == "deny" else f"network: {', '.join(self.allow)}"
+        net = {
+            "deny": "no network",
+            "host": "the host's network, VPN included",
+        }.get(self.network, f"network: {', '.join(self.allow)}")
         return (
             f"{self.id}: {self.description} ({self.width}x{self.height}, {net}, "
             f"destroyed after {self.ttl_seconds // 60} min)"
@@ -99,6 +102,11 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
     if network == "allowlist" and not allow:
         raise DesktopsConfigError(
             f"desktop profile {raw['id']!r} has network: allowlist but no hosts in allow"
+        )
+    if network == "host" and allow:
+        raise DesktopsConfigError(
+            f"desktop profile {raw['id']!r} has network: host, which reaches everything the host "
+            "can; allow: doesn't apply to it. Remove allow, or use network: allowlist"
         )
     return DesktopProfile(
         id=raw["id"],

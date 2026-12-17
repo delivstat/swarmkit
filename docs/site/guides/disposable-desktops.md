@@ -57,7 +57,7 @@ desktops:
         - [mousepad, /home/user/notes.txt]   # an argv, never a shell
       screen: { width: 1024, height: 700 }
       limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800, hold_seconds: 7200 }
-      network: deny                 # or allowlist, with allow: [host, …]
+      network: deny                 # or allowlist, with allow: [host, …]; or host
       on_reject: keep               # after a refused call: keep, destroy, or stop the run
       approve: [type, key]          # these actions wait for a person on this profile's desktops
       files:
@@ -103,7 +103,8 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
 - **The sandbox:** each desktop is a container with all capabilities dropped, no privilege
   escalation, a process limit, the profile's CPU and memory limits, and a non-root user.
 - **The network:** `deny` means none at all. `allowlist` reaches only the listed hosts, through
-  the same egress proxy as the executor container sandbox.
+  the same egress proxy as the executor container sandbox. `host` is the exception; see
+  [Reaching a VPN](#reaching-a-vpn-network-host).
 - **No host directories:** `files` are copied in, and must come from inside the workspace.
 - **Typing is never a command:** every guest command is an argv. A model that types
   `; rm -rf / $(id)` puts that text in the editor and nothing runs.
@@ -147,6 +148,37 @@ What a refused call does depends on the answer, and for a desktop on its profile
 
 A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
 content. A VM backend for that is planned.
+
+## Reaching a VPN: `network: host`
+
+For work behind a VPN (an intranet, an internal app, a database or an RDP host), a profile can use
+the host's own network:
+
+```yaml
+    - id: intranet-desk
+      description: Firefox on the corporate network (the host's network, VPN included).
+      image: { packages: [firefox-esr] }
+      start: [[firefox-esr, https://wiki.corp.example]]
+      network: host
+```
+
+- **What it gives:** the host's routes and DNS, VPN included, on every port and protocol, not just
+  the web.
+- **What it costs: isolation from the host's network.** The desktop can reach anything the host
+  can, including services listening on the host's own `127.0.0.1` (`swarmkit serve`, databases)
+  and everything on the VPN. `allow:` doesn't apply, and setting it with `host` is an error.
+- **Still contained otherwise:** the desktop is still a non-root container with no capabilities,
+  no host directories and its time limit. Its screen is its own: the display's socket is a file
+  in the container, so two host-network desktops never share a screen.
+- **Approval:** creating one waits for a person by default, like any desktop with a network. A
+  profile can drop that with an explicit `approve:` list; don't, unless you mean it.
+- **Where "host" is:** on Linux with Docker installed natively, it's the machine's network. On
+  Docker Desktop (macOS, Windows) it's the Docker VM's network, which may not have your VPN. On WSL
+  with Docker inside the distro, it's the distro's network, which follows Windows' VPN in mirrored
+  networking mode.
+
+Only a profile sets this, never an agent. For something narrower than the whole host network,
+use `allowlist` for web hosts.
 
 ## What the audit log shows
 

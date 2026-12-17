@@ -211,8 +211,12 @@ class DesktopManager:
     ) -> AbstractAsyncContextManager[EgressWiring]:
         # The executor sandbox's egress layer, unchanged: `deny` is --network none, `allowlist` an
         # internal network whose only way out is a proxy that admits the listed hosts.
-        from swarmkit_runtime.executors._egress import egress_for  # noqa: PLC0415
+        from swarmkit_runtime.executors._egress import EgressWiring, egress_for  # noqa: PLC0415
 
+        if profile.network == "host":
+            # The host's network namespace: its routes, DNS and VPN, every port. No proxy, and
+            # nothing to clean up (desktop-stacks.md §1).
+            return contextlib.nullcontext(EgressWiring(network_args=("--network", "host")))
         return egress_for(
             self.backend.runtime,
             profile.network,

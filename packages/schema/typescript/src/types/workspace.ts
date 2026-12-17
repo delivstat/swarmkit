@@ -364,7 +364,9 @@ export interface Profile {
     limits?: ProfileLimits;
     /**
      * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
-     * sandbox's egress proxy.
+     * sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every
+     * port), with no isolation from it; `allow` doesn't apply, and creating one needs a
+     * person's approval unless `approve:` says otherwise.
      */
     network?: Network;
     /**
@@ -430,9 +432,11 @@ export interface ProfileLimits {
 
 /**
  * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
- * sandbox's egress proxy.
+ * sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every
+ * port), with no isolation from it; `allow` doesn't apply, and creating one needs a
+ * person's approval unless `approve:` says otherwise.
  */
-export type Network = "deny" | "allowlist";
+export type Network = "deny" | "allowlist" | "host";
 
 /**
  * What happens to a desktop when a person rejects one of its calls, or nobody answers in

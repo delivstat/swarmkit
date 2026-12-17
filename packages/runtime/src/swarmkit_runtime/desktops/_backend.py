@@ -143,7 +143,11 @@ def desktop_dockerfile(profile: DesktopProfile) -> str:
         "    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\\n"
         f"       {packages} \\\n"
         "    && rm -rf /var/lib/apt/lists/* \\\n"
-        "    && (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user)\n"
+        "    && (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user) \\\n"
+        # The display's socket is a file in the container's own /tmp, never the abstract one:
+        # abstract sockets belong to the network namespace, so under `network: host` two desktops
+        # (or a desktop and the host) would share a display (desktop-stacks.md §1).
+        "    && install -d -m 1777 /tmp/.X11-unix\n"
         "COPY start.sh /opt/swarmkit-desktop/start.sh\n"
         "USER user\n"
         "WORKDIR /home/user\n"

@@ -73,6 +73,14 @@ desktops:
   listens on a TCP port, so host networking exposes nothing new from the desktop. It's still
   documented, because a profile's own `start` programs may listen.
 
+*As built (runtime 1.278.0):* building it found that Xvfb listened only on an **abstract** Unix
+socket, and abstract sockets belong to the network namespace. Under `host`, a second desktop's X
+server failed to start, and its programs drew on the **first** desktop's screen. Every desktop's
+display is now a file socket in its own `/tmp/.X11-unix` (`-nolisten local`), so the screen stays
+the desktop's own under any network mode. The session and accessibility buses still use abstract
+sockets with random names. They don't collide, but under `host` they share a namespace with the
+host's, which the guide's "isolation" caveat covers.
+
 ## 2. Stacks: a desktop plus its infrastructure, by reference
 
 ### Where the reference lives
