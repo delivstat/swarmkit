@@ -1,42 +1,182 @@
 "use client";
 
-import { HttpAgent } from "@ag-ui/client";
+import { type BaseEvent, HttpAgent } from "@ag-ui/client";
 import { CopilotKit } from "@copilotkit/react-core";
 import { CopilotChat } from "@copilotkit/react-ui";
 import "@copilotkit/react-ui/styles.css";
 import type { Dot } from "@/lib/dots.config";
-import { useMemo } from "react";
+import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+	type ApprovalAnswer,
+	ApprovalCards,
+	DesktopPanel,
+	type PanelApproval,
+} from "./desktop-panel";
 
 // Wrap each Dot in a CopilotKit provider whose "self-managed agent" is an AG-UI HttpAgent
 // pointed at this app's /api/ag-ui proxy (which forwards to swarmkit serve's /api/ag-ui/run).
 //
-// `selfManagedAgents` is CopilotKit v1.77's sanctioned way to drive <CopilotChat> from an
-// AG-UI endpoint without going through CopilotCloud or a GraphQL runtime. The map key is the
-// agentId; we use the Dot id so each Dot gets its own thread history.
-//
-// The proxy carries the dotId as a query param; the server-side route maps it to the Dot's
-// topology before forwarding (see app/api/ag-ui/route.ts).
+// Beside the chat, a desktop panel opens when a run works a disposable desktop
+// (design/details/dots-operator.md §5): its screenshots, the approvals it waits for, and Stop, all
+// in the same window as the conversation. The panel is fed from the same HttpAgent's events, so it
+// shows exactly what the chat shows. A run that never uses a desktop never opens it.
+
+type Interrupt = { id: string; message?: string; metadata?: Record<string, unknown> };
+
+function toApproval(i: Interrupt): PanelApproval {
+	const m = i.metadata ?? {};
+	return {
+		id: i.id,
+		message: i.message ?? "A step needs your approval.",
+		desktopId: desktopOfInterrupt(m) ?? "",
+		tool: String(m.tool ?? ""),
+		args: (m.arguments as Record<string, unknown>) ?? {},
+		details: typeof m.details === "string" ? m.details : undefined,
+	};
+}
+
+const jobKey = (dotId: string): string => `dots:job:${dotId}`;
+
+/** Replay a running (or paused) job's events into the panel after the tab was closed. */
+async function attach(
+	dotId: string,
+	jobId: string,
+	onEvent: (e: BaseEvent) => void,
+): Promise<boolean> {
+	const res = await fetch("/api/ag-ui/attach", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ jobId, threadId: `${dotId}:default` }),
+	});
+	if (!res.ok || !res.body) return false;
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+		const chunks = buffer.split("\n\n");
+		buffer = chunks.pop() ?? "";
+		for (const chunk of chunks) {
+			const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+			if (line) onEvent(JSON.parse(line.slice(5)) as BaseEvent);
+		}
+	}
+	return true;
+}
 
 export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
-	// We mount a fresh <CopilotKit> provider per Dot and register its HttpAgent under the
-	// "default" key. CopilotChat (v1 UI) uses the implicit default agentId; the per-Dot provider
-	// keeps threads scoped to this surface.
+	const [feed, dispatch] = useReducer(
+		(state: OperatorFeed, event: BaseEvent) =>
+			reduceFeed(state, event as unknown as { type: string }),
+		EMPTY_FEED,
+	);
+	const [approvals, setApprovals] = useState<PanelApproval[]>([]);
+	const [notice, setNotice] = useState<string>();
+	const onEvent = useRef<(e: BaseEvent) => void>(() => {});
+	onEvent.current = (event: BaseEvent) => {
+		dispatch(event);
+		const e = event as unknown as {
+			type: string;
+			outcome?: { type?: string; interrupts?: Interrupt[] };
+			metadata?: { jobId?: string };
+		};
+		if (e.type === "RUN_STARTED") {
+			setApprovals([]);
+			setNotice(undefined);
+			if (e.metadata?.jobId) sessionStorage.setItem(jobKey(dot.id), e.metadata.jobId);
+		}
+		if (e.type === "RUN_FINISHED") {
+			if (e.outcome?.type === "interrupt") {
+				setApprovals((e.outcome.interrupts ?? []).map(toApproval));
+			} else {
+				sessionStorage.removeItem(jobKey(dot.id));
+			}
+		}
+		if (e.type === "RUN_ERROR") {
+			const code = (event as unknown as { code?: string }).code;
+			if (code !== "deferred" && code !== "interrupted") sessionStorage.removeItem(jobKey(dot.id));
+		}
+	};
+
 	// HttpAgent's agentId is used by CopilotKit as the map key regardless of what we pass to
 	// selfManagedAgents, so we fix it to "default" (matching CopilotChat's implicit lookup) and
-	// let the per-Dot URL + threadId carry the Dot identity server-side.
-	const agent = useMemo(
-		() =>
-			new HttpAgent({
-				agentId: "default",
-				url: `/api/ag-ui?dotId=${encodeURIComponent(dot.id)}`,
-				threadId: `${dot.id}:default`,
-			}),
-		[dot.id],
+	// let the per-Dot URL + threadId carry the Dot identity server-side. The panel subscribes
+	// before CopilotKit sees the agent, so any copy it makes carries the subscription.
+	const agent = useMemo(() => {
+		const a = new HttpAgent({
+			agentId: "default",
+			url: `/api/ag-ui?dotId=${encodeURIComponent(dot.id)}`,
+			threadId: `${dot.id}:default`,
+		});
+		a.subscribe({ onEvent: ({ event }) => onEvent.current(event) });
+		return a;
+	}, [dot.id]);
+
+	// Reopened while a run was still going, or waiting for approval: rebuild the panel.
+	useEffect(() => {
+		const jobId = sessionStorage.getItem(jobKey(dot.id));
+		if (jobId) void attach(dot.id, jobId, (e) => onEvent.current(e));
+	}, [dot.id]);
+
+	const answer = useCallback(
+		async (id: string, reply: ApprovalAnswer): Promise<void> => {
+			const open = approvals.map((a) => a.id);
+			if (!open.includes(id)) return;
+			// One resume answers every open interrupt; the others stay as they are by being
+			// answered again from their own card, so only send when it is the last one open.
+			await agent.runAgent({
+				resume: [{ interruptId: id, status: "resolved", payload: reply }],
+			});
+		},
+		[agent, approvals],
 	);
+
+	// Stop asks serve to end the job; its desktops end with it. A stop is cooperative, so the
+	// panel waits for the stream's own RUN_FINISHED{cancelled} rather than assuming it.
+	const stop = useCallback(async () => {
+		const jobId = feed.jobId;
+		if (!jobId) return;
+		const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/stop`, { method: "POST" });
+		if (!res.ok) {
+			// Serve says why, e.g. a run paused on an approval has nothing running to stop.
+			const body = (await res.json().catch(() => ({}))) as { detail?: string };
+			setNotice(body.detail ?? `Stop was refused (HTTP ${res.status}).`);
+			return;
+		}
+		setNotice("Stopping: the run ends at its next step, and its desktops with it.");
+	}, [feed.jobId]);
+
+	const desktopApprovals = approvals.filter((a) => a.desktopId);
+	const otherApprovals = approvals.filter((a) => !a.desktopId);
+	const showPanel = feed.desktops.length > 0 || desktopApprovals.length > 0;
+
 	return (
 		<CopilotKit key={dot.id} selfManagedAgents={{ default: agent }} showDevConsole={false}>
-			<div className="flex min-h-0 flex-1 flex-col">
-				<CopilotChat instructions={dot.role} labels={{ title: dot.name, initial: dot.greeting }} />
+			<div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+					<CopilotChat
+						instructions={dot.role}
+						labels={{ title: dot.name, initial: dot.greeting }}
+					/>
+					{otherApprovals.length > 0 ? (
+						<div className="border-t border-border p-3">
+							<ApprovalCards approvals={otherApprovals} onAnswer={answer} />
+						</div>
+					) : null}
+				</div>
+				{showPanel ? (
+					<DesktopPanel
+						desktops={feed.desktops}
+						approvals={desktopApprovals}
+						running={feed.running}
+						notice={notice}
+						onAnswer={answer}
+						onStop={feed.jobId ? () => void stop() : undefined}
+					/>
+				) : null}
 			</div>
 		</CopilotKit>
 	);

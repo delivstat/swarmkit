@@ -65,6 +65,18 @@ export const BUILT_IN_DOTS: Dot[] = [
 		greeting: "Ask me about an issue or PR, or say 'triage inbox'.",
 		renderers: ["github-item"],
 	},
+	{
+		// Works a disposable desktop for you: the desktop panel opens beside the chat with each
+		// screenshot, and steps that need approval wait for you there
+		// (design/details/dots-operator.md). Needs a workspace with a `desktops` server.
+		id: "operator",
+		name: "Operator",
+		role: "Does tasks on a disposable desktop",
+		icon: "monitor",
+		topology: "operator",
+		greeting: "What should I do on a desktop? You'll see each step, and approve the risky ones.",
+		renderers: [],
+	},
 ];
 
 export const LOCAL_DOTS_PATH = path.resolve(process.cwd(), "lib/dots.local.json");

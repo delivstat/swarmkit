@@ -8,6 +8,14 @@ const config: NextConfig = {
 	// warning on every `next start`.
 	reactStrictMode: true,
 	allowedDevOrigins: ["dots.delivstat.com"],
+	// CopilotKit 1.93 lazily imports `maplibre-gl` (an optional peer) for its generative-UI map
+	// widget, which dots never renders. Webpack resolves even a lazy import, so point it at an
+	// empty module instead of shipping a map library.
+	webpack: (webpackConfig) => {
+		webpackConfig.resolve ??= {};
+		webpackConfig.resolve.alias = { ...webpackConfig.resolve.alias, "maplibre-gl": false };
+		return webpackConfig;
+	},
 };
 
 export default config;
