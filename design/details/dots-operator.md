@@ -1,6 +1,6 @@
 ---
 title: "An Operator Dot: governed desktop tasks from chat"
-description: Ask for a task in the dots chat app, watch a sandboxed desktop do it live, and approve its gated steps in the conversation. Needs the AG-UI v2 subset (tool-call events, interrupt and resume) built on resumable approvals.
+description: Ask for a task in the dots chat app and a desktop panel opens beside the conversation, showing a sandboxed desktop doing it; approve its gated steps and stop it there, in one flow. Needs the AG-UI v2 subset (tool-call events, interrupt and resume) built on resumable approvals.
 tags: [dots, ag-ui, desktops, approvals, design]
 status: draft
 ---
@@ -17,14 +17,20 @@ status: draft
 In `reference/apps/dots`, a person types "renew the vendor licence on the portal" to an
 **Operator** Dot and:
 
-1. **watches the work:** each desktop action appears in the chat as a card with its screenshot;
-2. **approves the steps that need it, in the chat:** a gated call (a desktop profile's
+1. **watches the work without leaving the chat:** when the run creates a desktop, a desktop panel
+   opens beside the conversation in the same window, and its screen updates with every action;
+2. **approves the steps that need it, in the same place:** a gated call (a desktop profile's
    `approve:` action, a desktop with network, an agent-written stack) arrives as an approval card
    with Approve, Reject and Request changes, showing everything the reviewer would see on the
    portal's Gates page;
 3. **can stop it at any time,** which ends the run and destroys its desktops;
 4. **can ask first and act later:** a **Guide** variant of the Dot can look and explain but has
    no action tools, so it can't click.
+
+**One flow, no second place to go.** The person never opens another tab or page. They ask in the
+chat; the desktop appears next to it when the agent creates one; approvals and Stop are on that
+panel; the panel says when the desktop is gone. This works for **any** Dot whose run uses a
+desktop, not only the Operator.
 
 This is the governed counterpart to Skydive, Freefall and AgentOne. Those drive the user's own
 machine quickly, with the user watching. The Operator Dot drives a throwaway sandbox, and every
@@ -128,6 +134,7 @@ interrupt outcome, one interrupt per pending review item of the job (each item c
      "comment": {"type": "string"}}},
    "expiresAt": "<when the desktop's hold ends, if a desktop is held>",
    "metadata": {"jobId": "…", "tool": "desktop_create", "server": "desktops",
+                "desktopId": "<the call's desktop_id argument; absent for desktop_create>",
                 "arguments": {"profile": "order-desk", "stack": "agent:order-desk@f815…"},
                 "details": "<the stack in full: hash, findings, every file>"}}]}}
 ```
@@ -179,22 +186,64 @@ same `threadId` for every message in a conversation. Reattaching whenever a thre
 would turn the user's next message into a replay of the last run. Reattach is explicit, by job
 id, which dots keeps per chat.
 
-### 5. dots: the chat surface
+### 5. dots: the desktop panel, inside the chat
 
-- **Tool-call timeline.** Each tool call is a compact row (tool, short arguments, result). An
-  `image` part expands to the screenshot, sized to the chat column, with a click to enlarge it.
-  Click coordinates in the arguments are drawn as a marker on the previous screenshot, so a
-  person can see *where* the agent clicked.
-- **Approval card,** on an interrupt: `message`, the arguments, and `metadata.details`
-  (collapsible, monospace, every file for a stack); Approve, Reject and Request changes (comment
-  required). The buttons are built from `responseSchema`, so a future interrupt with other
-  actions needs no new card. Answering sends the `resume` run, and the chat continues in the same
-  bubble.
-- **Spaces.** The Space view's "Pending approvals" placeholder lists the same interrupts for every
-  run in the Space, with the same card.
-- **Stop** in the composer while a run is active.
+The desktop is part of the conversation, not a place the person has to go.
+
+```text
+┌───────────────────────────────┬──────────────────────────────────────────┐
+│ chat                          │ desktop panel        desk-6fe12566  ● live│
+│                               │ ┌──────────────────────────────────────┐ │
+│ you: mark 7193 shipped with   │ │                                      │ │
+│      tracking 1Z999…          │ │      the latest screenshot,          │ │
+│                               │ │      with a marker where the agent   │ │
+│ operator: proposing a stack…  │ │      last clicked                    │ │
+│  ▸ desktop_stack_propose  ✓   │ │                                      │ │
+│  ▸ desktop_create  ⏸ waiting  │ └──────────────────────────────────────┘ │
+│    for your approval →        │ [◀ filmstrip of earlier steps ▶]         │
+│                               │ ┌ Approval: desktop_create ────────────┐ │
+│                               │ │ What it will run: compose.yaml …     │ │
+│                               │ │ [Approve] [Reject] [Request changes] │ │
+│ [message…]          [Stop]    │ └──────────────────────────────────────┘ │
+└───────────────────────────────┴──────────────────────────────────────────┘
+```
+
+- **It opens by itself.** The first `TOOL_CALL_RESULT` with an `image` part whose
+  `metadata.desktopId` is new opens the panel, keyed by that desktop. Several desktops in one run
+  are tabs in the panel. Nothing opens for a run that never uses a desktop.
+- **It follows the work.** Each new screenshot replaces the large view; earlier ones go to a
+  filmstrip, each with the action that produced it (`desktop_click (1042, 438)`) and a marker
+  where it clicked. Clicking a filmstrip frame shows it large, without stopping anything.
+- **Approvals happen there.** An interrupt about a desktop shows its approval card in the panel.
+  The interrupt's `metadata.desktopId` says which: the call's `desktop_id` argument, or, for a
+  `desktop_create` that hasn't made one yet, the panel opens for it in a "starting" state. Server
+  ids are workspace-chosen, so the match is on the tool, not the server's name. The card sits
+  under the screen it's about, so the person approves while looking at what the click will hit.
+  The chat shows a
+  one-line pointer ("waiting for your approval"). An interrupt that isn't about a desktop shows
+  its card inline in the chat. The buttons come from the interrupt's `responseSchema`; answering
+  sends the `resume` run, and both the chat and the panel carry on.
+- **Stop is always one click away,** in the panel header and the composer, while a run is
+  active.
+- **It says when the desktop is gone.** After `desktop_destroy`, or when the run ends (desktops
+  end with their run, #1173), the panel shows "desktop ended" over the last screenshot and keeps
+  the filmstrip, so the person can review what happened. It closes when they close it or start a
+  new task.
+- **It survives a closed tab.** dots keeps the job id per chat; reopening the chat reattaches
+  (§4) and rebuilds the panel from the replayed tool calls.
+- **Narrow screens.** Below a width threshold the panel becomes a sheet over the chat with a
+  toggle in the header; the flow is the same.
+- **The chat stays readable.** Tool calls are compact rows in the chat (tool, short arguments,
+  result) without images; the images live in the panel. A tool call that isn't a desktop action
+  shows its result inline as today.
+- **Spaces.** The Space view's "Pending approvals" placeholder lists every pending interrupt in
+  the Space with the same card; answering there is the same `resume`.
 - **The event decoder** (`lib/ag-ui-client.ts`) learns the new event types and the content-part
   list; unknown event types and part types are ignored, not fatal.
+
+**What the panel isn't:** a separate desktops page. An operator's overview of every running
+desktop across the workspace (whichever door started the run: chat, CLI, a trigger) would fit
+the portal, as its own design later. It isn't part of this flow.
 
 ### 6. The Operator Dot and its Guide variant
 
@@ -222,7 +271,7 @@ a public site, which waits for approval to create.
 | `POST /api/ag-ui/run/attach` | new (SwarmKit extension): streams an existing job by `jobId`, replaying its tool calls first |
 | `GET /api/artifacts/raw/{ref}` | new: an artifact's decoded bytes with its media type, for `<img src>` |
 | Runtime, schema | no new audit events, no schema change |
-| dots | event decoder, tool-call timeline, screenshot cards, approval cards (chat + Space), Stop, two Dots, demo-workspace profiles |
+| dots | event decoder, the desktop panel (screen, filmstrip, approvals, Stop, reattach), compact tool-call rows, approval cards in the chat and Space, two Dots, demo-workspace profiles |
 | Docs | `docs/notes/ag-ui-integration.md` (now emitted: tool calls, interrupts, cancelled), a dots guide section, the desktops guide links it |
 
 ## Slices
@@ -233,7 +282,7 @@ a public site, which waits for approval to create.
 3. **Tool calls and screenshots** (§1): `TOOL_CALL_*`, image parts, `metadata.jobId`, the raw
    artifact route, and **reattach** (§4).
 4. **Interrupts and resume** (§2): the interrupt outcome and `resume` on `/run`.
-5. **dots:** decoder, timeline, screenshot cards, approval cards, Stop, the Space pane (§5).
+5. **dots:** decoder, the desktop panel, approval cards, Stop, the Space pane (§5).
 6. **The Operator and Guide Dots,** demo-workspace profiles, a recording, docs (§6).
 
 Slices 2–4 are runtime changes with a version bump each. Slices 5–6 are dots only.
@@ -257,8 +306,14 @@ Slices 2–4 are runtime changes with a version bump each. Slices 5–6 are dots
   without starting a second job; `/run` on the same `threadId` still starts a new job.
 - **Stop:** a stop mid-run ends the stream with `stopped` and leaves no desktop containers
   (real-Docker, `SWARMKIT_E2E`).
-- **dots:** vitest for the event decoder (every new event type and content part; unknown ones ignored),
-  the approval card's actions, and the screenshot card's marker placement.
+- **dots:** vitest for the event decoder (every new event type and content part; unknown ones
+  ignored); the panel opening on the first desktop image and not otherwise; a second desktop
+  becoming a tab; an approval about a desktop rendering in the panel and others in the chat; the
+  "desktop ended" state after `desktop_destroy` and after `RUN_FINISHED`; rebuilding the panel
+  from a reattach replay; the click marker's placement.
+- **One flow, end to end:** a Playwright run against dots and a real serve (scripted model, real
+  Docker): ask, the panel opens, approve in the panel, the screen updates, Stop; the browser never
+  changes page.
 - **AG-UI conformance:** every emitted event, and `RunAgentInput` with `resume`, validates against
   `@ag-ui/core` 1.0.1's zod schemas in a test, since CopilotKit
   drops events that don't (the casing lesson in `_routes_ag_ui.py`).
@@ -266,9 +321,10 @@ Slices 2–4 are runtime changes with a version bump each. Slices 5–6 are dots
 ## Demo plan
 
 `just demo-dots-operator`: `swarmkit serve` on the dots demo workspace with Docker, dots on
-:3500, and a recording of the Operator Dot doing the order-desk task. The agent proposes its
-stack, the approval card shows every file, Approve, the screenshots stream in as it marks order
-7193 shipped, and Stop is shown on a second run. Recorded with scripted model moves, like the
+:3500, and a browser recording of one chat: the person asks the Operator Dot to mark order 7193
+shipped; the desktop panel opens beside the chat; the stack's approval card shows every file in
+the panel; Approve; the screen updates step by step as the order is marked shipped; then "desktop
+ended". A second run shows Stop. Recorded with scripted model moves, like the
 desktop-stacks video, so it's repeatable; the guide says so. A live run with a real model is
 offered separately (paid).
 
