@@ -765,7 +765,7 @@ class TestRunLifecycle:
         out = await srv.desktop_create("editor-desk")
         desk = json.loads(out[0].text)["id"]
         assert backend.containers[desk][L_RUN] == "run-7"
-        assert "Ended 1 desktop(s)" in await srv.desktop_end_run()
+        assert json.loads(await srv.desktop_end_run()) == {"ended": [desk]}
         assert desk not in backend.containers
         assert json.loads(await srv.desktop_rejected("desk-nope")) == {
             "on_reject": "keep",

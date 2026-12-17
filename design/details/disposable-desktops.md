@@ -188,6 +188,16 @@ screenshots alone and never asked for `elements`.
 - **Audit.** Every action is an audit event: the desktop id, the action and its arguments, and the
   outcome. Typed text goes through the workspace's redaction rules. Screenshots are stored through
   `ArtifactService` and the audit event carries the reference and hash, not the image (invariant 9).
+
+  *As built (runtime 1.276.0):* the desktop server has no governance provider, so the **runtime**
+  records `desktop.<action>` after each call (outcome `ok`, `error` or `denied`), plus
+  `desktop.rejected` and `desktop.run_ended`. `ArtifactService` turned out to manage workspace YAML,
+  not blobs, so screenshots go to the **artifact store** that `StorageService` resolves
+  (`storage.artifacts`: database, filesystem or S3), keyed `<run>/desktop-screenshots/<sha256>.png`,
+  stored once per run. "The workspace's redaction rules" are the typing skill's own `audit:` block
+  (`redact: ["$.text"]`); the event carries the skill id so they apply. Events about holds and
+  adoption stay in the server's log, since the server can't write audit events. The default
+  approval for a networked `create` is built; `exec` doesn't exist yet.
 - **Secrets.** v1 never types a secret: a model that needs a password asks for approval. Injecting a
   credential through `CredentialService` without the model seeing it is an open question below.
 

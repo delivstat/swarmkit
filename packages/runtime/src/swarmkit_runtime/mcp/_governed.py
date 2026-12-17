@@ -144,6 +144,7 @@ async def check_mcp_permission(
                 tool_name=tool_name,
                 desktop_id=desktop_id if isinstance(desktop_id, str) else "",
                 status=status,
+                governance=governance,
             )
 
         return await ask_a_person(
@@ -171,6 +172,7 @@ async def desktop_on_reject(
     tool_name: str,
     desktop_id: str,
     status: str,
+    governance: GovernanceProvider | None = None,
 ) -> str:
     """After a rejected or expired call to a desktop, apply its profile's ``on_reject``.
 
@@ -184,6 +186,16 @@ async def desktop_on_reject(
     if not inspect.iscoroutinefunction(rejected):
         return ""
     action, message = await rejected(server_id, desktop_id)
+    from swarmkit_runtime.desktops._audit import record_desktop_rejected  # noqa: PLC0415
+
+    await record_desktop_rejected(
+        governance,
+        agent_id=agent_id,
+        server_id=server_id,
+        desktop_id=desktop_id,
+        status=status,
+        on_reject=action,
+    )
     if action == "stop":
         from swarmkit_runtime.review._hitl import RunStoppedByAnswerError  # noqa: PLC0415
 

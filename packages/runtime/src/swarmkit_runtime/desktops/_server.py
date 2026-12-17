@@ -260,9 +260,9 @@ async def desktop_approval(tool: str, desktop_id: str = "", profile: str = "") -
 @server.tool(annotations=_WRITE)
 async def desktop_end_run() -> str:
     """Called by the SwarmKit runtime, not by agents: the calling run has ended. Destroys the
-    desktops it created."""
+    desktops it created; returns {"ended": [ids]} as JSON."""
     ended = await _mgr().end_run(_calling_run())
-    return f"Ended {len(ended)} desktop(s): {', '.join(ended)}" if ended else "No desktops ended."
+    return json.dumps({"ended": ended})
 
 
 def run_server(workspace: Path) -> None:

@@ -712,19 +712,25 @@ class MCPClientManager:
         """A ``swarmkit desktop-server``: it offers the runtime's lifecycle call."""
         return DESKTOP_END_RUN in self._tool_schemas.get(server_id, {})
 
-    async def end_run_desktops(self, run_id: str) -> None:
+    async def end_run_desktops(self, run_id: str) -> dict[str, list[str]]:
         """A run completed, failed or was stopped: each running desktop server destroys the
-        desktops that run created. Never raises: a run's ending must not fail on cleanup, and the
-        desktops' own time limits are the backstop."""
+        desktops that run created; ``{server: [desktop ids]}``. Never raises: a run's ending must
+        not fail on cleanup, and the desktops' own time limits are the backstop."""
+        ended: dict[str, list[str]] = {}
         if not run_id:
-            return
+            return ended
         for server_id in [s for s in self._tool_schemas if s in self._sessions]:
             if not self.is_desktop_server(server_id):
                 continue
             try:
-                await self.call_tool(server_id, DESKTOP_END_RUN, {}, run_meta=run_id)
+                response = await self.call_tool(server_id, DESKTOP_END_RUN, {}, run_meta=run_id)
+                blocks = getattr(response.data, "content", None) or []
+                raw = next((getattr(b, "text", "") for b in blocks if getattr(b, "text", "")), "")
+                ids = _json.loads(raw).get("ended", []) if raw.startswith("{") else []
+                ended[server_id] = [str(i) for i in ids]
             except Exception:  # cleanup only; logged, never raised
                 _logger.warning("could not end run %s's desktops on %s", run_id, server_id)
+        return ended
 
     async def desktop_requires_approval(
         self, server_id: str, tool_name: str, arguments: dict[str, Any] | None

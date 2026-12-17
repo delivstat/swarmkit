@@ -136,11 +136,37 @@ What a refused call does depends on the answer, and for a desktop on its profile
 A container shares the host's kernel. It's suitable for local apps and known sites, not for hostile
 content. A VM backend for that is planned.
 
+## What the audit log shows
+
+Every call to a desktop tool is an audit event, `desktop.<action>` (`desktop.create`,
+`desktop.click`, `desktop.type`, …), alongside the usual `skill.executed`:
+
+- **What happened:** the desktop, the action, the call's inputs, and the outcome: `ok`, `error`,
+  or `denied` (refused by policy, a tier, or a person).
+- **Screenshots by reference.** Each screenshot a call returned is stored once in the workspace's
+  artifact store (`storage.artifacts`: the database by default, or a directory or S3), as
+  `<run>/desktop-screenshots/<sha256>.png`. The event carries the reference, the hash and the size,
+  never the image.
+- **Typed text** follows the typing skill's own audit rules. To keep it out of the log, give the
+  skill `audit: {redact: ["$.text"]}`; `log_inputs: none` drops a call's inputs altogether.
+- **`desktop.rejected`** records what `on_reject` did after a refused call, and
+  **`desktop.run_ended`** names the desktops a run's end destroyed.
+
+```yaml
+# skills/desktop-type.yaml
+implementation: { type: mcp_tool, server: desktops, tool: desktop_type }
+audit: { log_inputs: full, redact: ["$.text"] }   # the event shows "text": "[REDACTED]"
+```
+
+A profile whose `network` isn't `deny` needs approval to **create** unless it sets its own
+`approve:` list (even an empty one).
+
 ## Not yet
 
 These come in later slices of the design:
 
-- **Desktop actions in the audit log,** and screenshots kept as run artifacts.
+- **Lifecycle events from the server itself** (a desktop held for a person, or adopted by the next
+  server) are in the server's log, not yet the audit log.
 - **Numbered on-screen elements**, running commands, and reading or writing files.
 - **Watching a desktop live**, and the VM backend.
 

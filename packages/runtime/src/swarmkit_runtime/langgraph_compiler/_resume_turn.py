@@ -103,6 +103,7 @@ async def resume_parked_turn(
                 tool_name=str(output.get("tool", "")),
                 desktop_id=found.group(1) if found else "",
                 status=answer_status(item),
+                governance=governance,
             )
             text = f"{text} {extra}" if extra else text
         parked_results = [

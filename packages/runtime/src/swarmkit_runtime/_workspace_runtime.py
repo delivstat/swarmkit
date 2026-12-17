@@ -1095,6 +1095,7 @@ class WorkspaceRuntime:
         if self._mcp_manager is not None and (owns_mcp or _nested_run.get()):
             required = collect_required_servers(topology)
             await self._mcp_manager.start_required(required)
+        desktops_ended = False
         try:
             initial_task_plan: dict = previous_plan if previous_plan else {}  # type: ignore[type-arg]
             initial_agent_results: dict = {}  # type: ignore[type-arg]
@@ -1141,7 +1142,9 @@ class WorkspaceRuntime:
                     },
                 )
         except BaseException as exc:
-            parked = _parks(exc)
+            # Before `_finalize`, so the `desktop.run_ended` event is persisted with the run.
+            await self._end_run_desktops(run_thread, ended=not _parks(exc))
+            desktops_ended = True
             # A run that PARKS raises out of the node — a funnel gate deferring to a human is the
             # ordinary case now, not an error. Without this the trace was never written, the audit
             # events were never persisted and the run-scope token leaked, so a deferred run left no
@@ -1149,12 +1152,12 @@ class WorkspaceRuntime:
             await self._finalize(trace, _run_scope_token, topology_name)
             raise
         else:
-            parked = False
+            desktops_ended = False
         finally:
             set_active_policy(None)
-            if self._mcp_manager is not None:
+            if not desktops_ended:
                 # Before the servers close: under `serve` and chat they outlive the run.
-                await self._end_run_desktops(run_thread, ended=not parked)
+                await self._end_run_desktops(run_thread, ended=True)
             if owns_mcp and self._mcp_manager is not None:
                 await self._mcp_manager.close_all()
 
@@ -1402,8 +1405,13 @@ class WorkspaceRuntime:
         if not ended or self._mcp_manager is None:
             return
         end = getattr(self._mcp_manager, "end_run_desktops", None)
-        if inspect.iscoroutinefunction(end):  # a stand-in manager (a mock) has nothing to end
-            await end(run_id)
+        if not inspect.iscoroutinefunction(end):  # a stand-in manager (a mock) has nothing to end
+            return
+        ended = await end(run_id)
+        if isinstance(ended, dict):
+            from swarmkit_runtime.desktops._audit import record_run_ended  # noqa: PLC0415
+
+            await record_run_ended(self._governance, run_id=run_id, ended=ended)
 
     async def _finalize(self, trace: Any, token: Any, topology_name: str) -> list[RunEvent]:
         """Close a run out: finish the trace, write it, leave the scope and persist its events.

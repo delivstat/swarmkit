@@ -342,7 +342,8 @@ export interface Profile {
      * Actions on desktops of this profile that wait for a person's approval, like `permission:
      * strict` for those tools only: `create` for desktop_create with this profile, the rest for
      * calls to a desktop of it. Raises a call to strict; never lowers the server's own tier.
-     * See design/details/resumable-approvals.md §6.
+     * Unset, a profile whose network isn't `deny` defaults to [create]; set it (even to []) to
+     * choose. See design/details/resumable-approvals.md §6.
      */
     approve?: Approve[];
     /**

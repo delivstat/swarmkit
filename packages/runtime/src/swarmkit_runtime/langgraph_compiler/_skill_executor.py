@@ -16,6 +16,7 @@ from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.commands._config import CommandPackConfig
 from swarmkit_runtime.commands._governed import check_command_permission
 from swarmkit_runtime.commands._runner import CommandExecutionError, run_command
+from swarmkit_runtime.desktops._audit import record_desktop_action
 from swarmkit_runtime.governance import GovernanceProvider
 from swarmkit_runtime.mcp._approvals import InboxToolApprovals
 from swarmkit_runtime.mcp._client import MCPClientManager
@@ -285,6 +286,20 @@ async def _execute_llm_prompt(
     return "\n".join(parts) or "(no response)"
 
 
+_LIFECYCLE = frozenset({"desktop_approval", "desktop_end_run", "desktop_rejected"})
+
+
+def _is_desktop_call(mcp_manager: Any, server_id: str, tool_name: str) -> bool:
+    """A call to a `swarmkit desktop-server` tool, which is audited as a desktop action."""
+    check = getattr(mcp_manager, "is_desktop_server", None)
+    return (
+        callable(check)
+        and check(server_id) is True  # a stand-in manager (a mock) is not a desktop server
+        and tool_name.startswith("desktop_")
+        and tool_name not in _LIFECYCLE
+    )
+
+
 async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
     skill: ResolvedSkill,
     *,
@@ -325,7 +340,19 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         requires=requires,
         arguments=arguments,
     )
+    desktop = _is_desktop_call(mcp_manager, server_id, tool_name)
     if not allowed:
+        if desktop:
+            await record_desktop_action(
+                governance,
+                agent_id=agent_id,
+                skill_id=skill.id,
+                server_id=server_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                outcome="denied",
+                reason=reason,
+            )
         return f"[skill:{skill.id}]{DENIED_MARK}{reason}"
 
     if mcp_manager is None:
@@ -462,6 +489,21 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
                         image_media_type=getattr(block, "mimeType", None),
                     )
                 )
+
+    if desktop:
+        await record_desktop_action(
+            governance,
+            agent_id=agent_id,
+            skill_id=skill.id,
+            server_id=server_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            outcome="error" if getattr(result, "isError", False) else "ok",
+            images=[(b.image_data or "", b.image_media_type or "") for b in image_blocks],
+            result_text=text_parts[0] if text_parts else "",
+            workspace_root=getattr(mcp_manager, "_workspace_root", None),
+            run_id=current_run_id() or "",
+        )
 
     # Text content is primary: FastMCP and most servers serialise the result
     # (including structured output) into a text block, so this carries the
