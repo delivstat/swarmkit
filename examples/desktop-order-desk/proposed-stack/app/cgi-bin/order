@@ -1,0 +1,11 @@
+#!/bin/sh
+. /www/cgi-bin/_page.sh
+id=$(echo "$QUERY_STRING" | sed -n 's/.*id=\([0-9]*\).*/\1/p')
+row=$(rows | grep "^$id|")
+who=$(echo "$row" | cut -d'|' -f2); city=$(echo "$row" | cut -d'|' -f3); items=$(echo "$row" | cut -d'|' -f4)
+page_head "Order $id"
+echo "<div class='box'><h2>Order $id</h2><p>Customer: $who, $city</p>"
+echo "<p>Items: $items. Status: <b>$(status_of "$id")</b></p></div>"
+echo "<form class='box' action='/cgi-bin/ship' method='get'><input type='hidden' name='id' value='$id'>"
+echo "<p>Tracking number</p><input id='tracking' name='tracking' autocomplete='off'> "
+echo "<button id='ship' type='submit'>Mark shipped</button></form></main></body></html>"

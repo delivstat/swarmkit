@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-stack-propose
+  name: desktop-stack-propose
+  description: Propose a compose stack (services beside the desktop) for a person to approve; returns its ref.
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_stack_propose}
+provenance: {authored_by: human, version: 1.0.0}

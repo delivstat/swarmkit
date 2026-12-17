@@ -139,6 +139,13 @@ demo-desktop-agent-stack:
 demo-desktop-video:
     uv run python packages/runtime/demos/desktop_video.py
 
+# Record the desktop-stacks guide's video: an agent's stack, approved, used in Firefox (#1183). Docker.
+demo-desktop-stack-video:
+    uv run python packages/runtime/demos/desktop_stack_video.py
+
+# examples/desktop-order-desk, recorded with scripted moves (same as demo-desktop-stack-video).
+demo-desktop-order-desk: demo-desktop-stack-video
+
 # Desktop actions in the audit log, screenshots by reference, typed text redacted (#1165). Docker.
 demo-desktop-audit:
     uv run python packages/runtime/demos/desktop_audit.py

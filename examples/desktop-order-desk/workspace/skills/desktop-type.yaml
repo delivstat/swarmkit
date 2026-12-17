@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-type
+  name: desktop-type
+  description: Type text on a desktop; returns a screenshot.
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_type}
+provenance: {authored_by: human, version: 1.0.0}

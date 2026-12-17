@@ -1,0 +1,10 @@
+#!/bin/sh
+. /www/cgi-bin/_page.sh
+page_head "Orders"
+echo "<h2>Open orders</h2><table><tr><th>Order</th><th>Customer</th><th>Items</th><th>Status</th><th></th></tr>"
+rows | while IFS='|' read -r id who city items; do
+  s=$(status_of "$id"); c=wait; [ "$s" = shipped ] && c=done
+  echo "<tr><td>$id</td><td>$who, $city</td><td>$items</td><td><span class='badge $c'>$s</span></td>"
+  echo "<td><a class='btn' id='open-$id' href='/cgi-bin/order?id=$id'>Open</a></td></tr>"
+done
+echo "</table></main></body></html>"

@@ -184,6 +184,11 @@ use `allowlist` for web hosts.
 
 ## A desktop with the services it needs: stacks
 
+> **Recipes and the full rules:** [Desktop stacks: how-to recipes](desktop-stacks.md) has complete,
+> runnable setups (a VPN, a seeded database, a web app in Firefox, a stack pinned by a skill, a
+> stack the agent writes), and the [desktops reference](../reference/desktops.md) has every field,
+> rule and error message.
+
 When the app on the desktop needs other things running (a database with seed data, the app's own
 backend, a mock API), a profile can name a compose file that brings them up with the desktop:
 

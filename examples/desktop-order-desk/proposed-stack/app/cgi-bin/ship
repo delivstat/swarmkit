@@ -1,0 +1,12 @@
+#!/bin/sh
+. /www/cgi-bin/_page.sh
+id=$(echo "$QUERY_STRING" | sed -n 's/.*id=\([0-9]*\).*/\1/p')
+tracking=$(echo "$QUERY_STRING" | sed -n 's/.*tracking=\([A-Za-z0-9]*\).*/\1/p')
+page_head "Shipped"
+if [ -n "$id" ] && [ -n "$tracking" ]; then
+  echo "$id $tracking" >> /data/shipped
+  echo "<div class='box'><h2>Order $id marked shipped</h2><p>Tracking number: $tracking</p></div>"
+else
+  echo "<div class='box'><h2>Nothing shipped</h2><p>A tracking number is required.</p></div>"
+fi
+echo "<a class='btn' id='back' href='/cgi-bin/orders'>Back to orders</a></main></body></html>"

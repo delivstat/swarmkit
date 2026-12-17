@@ -565,12 +565,25 @@ There are TWO memory subsystems and they are not interchangeable. **Governed mem
 - [Validating a topology's output](https://delivstat.github.io/swarmkit/guides/validating-topology-output/): `output_schema` (inline or a file path) for shape, decision skills for meaning, the retry loop and `GOVERNANCE FLAGS`.
 - [Getting an image to a model](https://delivstat.github.io/swarmkit/guides/getting-an-image-to-a-model/): attachments vs the `view_image` tool, and the silent failure mode.
 - [Disposable desktops](https://delivstat.github.io/swarmkit/guides/disposable-desktops/): a `desktops` block plus `swarmkit desktop-server` let an agent create, operate (screenshot, click, type, key, scroll) and destroy a sandboxed Linux desktop; isolation, lifecycle, and what isn't built yet.
+- [Desktop stacks: how-to recipes](https://delivstat.github.io/swarmkit/guides/desktop-stacks/): give a desktop the services it needs. Five complete recipes: reach a VPN (`network: host`), a seeded database, a web app in Firefox, a stack pinned by a skill, a stack the agent writes and a person approves; troubleshooting. Runnable example: `examples/desktop-order-desk/`.
+- [Desktops and desktop stacks reference](https://delivstat.github.io/swarmkit/reference/desktops/): every `desktops` field with type and default, every tool's arguments and returns, the compose rules for operator and agent stacks (the allowed key list), the `agent:<name>@<hash16>` reference, lifecycle, audit events, and every error word for word with its fix. Read this before writing desktop or stack config.
 - [Sterling OMS workspace](https://github.com/delivstat/swarmkit/blob/main/docs/guides/sterling-oms-workspace.md): building domain-specific agent workspaces with knowledge bases.
 - [Model selection](https://github.com/delivstat/swarmkit/blob/main/docs/guides/model-selection.md): pricing comparison, per-agent config, env vars.
 - [Authoring a harness adapter](https://github.com/delivstat/swarmkit/blob/main/docs/guides/authoring-harness-adapters.md): declarative `adapter.yaml`, event-map DSL, auth, launch gate, opt-in container sandbox.
 - [Serve CLI reference](https://github.com/delivstat/swarmkit/blob/main/docs/reference/serve-cli-tests.md): complete endpoint reference with real test outputs.
 - [Canary deployments](https://github.com/delivstat/swarmkit/blob/main/docs/reference/canary-deployments.md): weighted version routing, auto-promotion, monitoring, rollback.
 - [Workspace memory](https://github.com/delivstat/swarmkit/blob/main/docs/reference/workspace-memory.md): agents that remember across conversations. Setup, GBrain backend, real test outputs.
+
+## Writing desktop and stack config (summary)
+
+Full rules: the desktops reference above. The parts an LLM most often gets wrong:
+
+- **Three pieces, nothing else:** a `desktops: {profiles: [...]}` block in `workspace.yaml`; an `mcp_servers` entry `{id: desktops, transport: stdio, command: [swarmkit, desktop-server, --workspace, .]}`; one `mcp_tool` skill per tool (`implementation: {type: mcp_tool, server: desktops, tool: desktop_create}`). Agents pick a profile by `id`, never an image, mount or network.
+- **Profile:** `id` and `description` are required. `image: {packages: [firefox-esr]}` (apt names, Debian base); `start: [[firefox-esr, --kiosk, "http://app:8080"]]` (argv lists, never a shell string); `limits: {memory_mb: 3072}` for a browser; `network: deny` (default) | `allowlist` (+ `allow: [host]`) | `host` (the host's network and VPN; not with stacks).
+- **Stacks are referenced by path, never inline:** `stack: {compose: stacks/x/compose.yaml}` (the default), `stacks: [{compose: ...}]` (others a call may name). A skill pins one with `implementation.arguments: {profile: p, stack: stacks/x/compose.yaml}`.
+- **Every stack:** has a service named `desktop` (or `stack.desktop`) that may set ONLY `depends_on` and `environment`. Networks, `ports` and `container_name` are replaced: services reach each other by service name on an internal network. Relative paths must stay inside the stack's folder.
+- **Agent stacks** need `agent_stacks: {images: [exact pinned images], build: false}` on the profile. Flow: `desktop_stack_propose(profile, name, compose, files)` returns `agent:<name>@<hash16>`; `desktop_create(profile, stack=ref)` ALWAYS waits for a person. Allowed service keys only: `image, build, command, entrypoint, environment, env_file, depends_on, healthcheck, volumes, working_dir, user, tmpfs, labels, restart, stop_signal, stop_grace_period, ulimits, init, read_only, shm_size, hostname, expose, stdin_open, tty, mem_limit, cpus, secrets, configs`. Refused: `privileged, cap_add, devices, pid, ipc, network_mode, security_opt, extends, gpus, deploy`, unpinned images, mounts outside `./`. Proposed files are not executable: `chmod` scripts in the service's `command`. A refusal lists every reason; fix all and propose again.
+- **Worked example:** `examples/desktop-order-desk/` (workspace, topology prompt carrying the rules, and the stack an agent proposed).
 
 ## Tutorials (22 levels, each runnable)
 

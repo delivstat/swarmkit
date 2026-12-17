@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-click
+  name: desktop-click
+  description: Click at (x, y) on a desktop, in screenshot pixels; returns a screenshot.
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_click}
+provenance: {authored_by: human, version: 1.0.0}
