@@ -52,13 +52,37 @@ Starts a run. Request body: `RunAgentInput` (AG-UI canonical type). SwarmKit ext
 
 Response: `text/event-stream`. One response = one run. Stream closes on `RunFinished` (success or cancelled; interrupt is designed, not yet emitted) or `RunError`. It closes whatever state the run reaches: since 1.280.1 (#1198) a run that parks or is stopped ends its stream, where before it stayed open forever.
 
-Full request/response examples will land here when the route ships.
+`RUN_STARTED.metadata` carries `topology` and `jobId`, the serve job's id. `runId` may be the client's own, so `jobId` is what Stop (`POST /jobs/{id}/stop`) and reattach need.
 
-### `POST /api/ag-ui/run/resume`
+Since 1.281.0 each tool call the run makes arrives as `TOOL_CALL_START` → `TOOL_CALL_ARGS` → `TOOL_CALL_END` → `TOOL_CALL_RESULT`, read from the run's audit log as it's written (`design/details/dots-operator.md` §1):
 
-Resumes a run previously suspended by an HITL interrupt. Request body carries the `runId` and one or more interrupt resolutions. Response is another `text/event-stream` that continues the run from the gate.
+```json
+{"type": "TOOL_CALL_RESULT", "toolCallId": "call-9f52…", "messageId": "result-9f52…", "role": "tool",
+ "content": [
+   {"type": "text", "text": "Typed 27 characters."},
+   {"type": "image",
+    "source": {"type": "url", "mimeType": "image/png",
+               "value": "/api/artifacts/raw/234a…/desktop-screenshots/9b01….png"},
+    "metadata": {"sha256": "9b01…", "desktopId": "desk-bc96e604", "action": "type"}}]}
+```
 
-Full examples will land here.
+- **Arguments are the audited ones.** A skill's `audit: {redact: [...]}` applies here too: a redacted field arrives as `[REDACTED]`. Pinned arguments are included, as they ran.
+- **A desktop action's screenshots** are `image` parts with a URL, never inline data; fetch it with the same auth as every other route.
+- **Where the calls come from:** the audit log, written per event since 1.239.0. A job run by a separate worker streams its calls the same way, as long as it shares the audit store.
+
+### `POST /api/ag-ui/run/attach`
+
+SwarmKit extension (AG-UI has no reattach). Body: `{jobId, threadId?, runId?}`. Streams a job that already exists, running or finished, the way `/run` streams a new one: `RUN_STARTED`, every tool call so far replayed from the audit log, then the job followed to its end. For a chat whose tab closed mid-task, or while an approval waits. 404 for a job this serve process doesn't hold (one run by a worker, or before a restart); read those with `GET /events?run_id=<job id>`.
+
+By job id, never by `threadId`: `/run` starts a new job on every message, and a client reuses one thread for a whole conversation.
+
+### `GET /api/artifacts/raw/{ref}`
+
+An artifact's bytes with its media type, so `<img src>` can show a screenshot. `GET /artifacts/{ref}` returns JSON with base64 text, which a browser can't display. A `.png`, `.jpg`, `.gif` or `.webp` ref is decoded and served as that image; anything else as `text/plain`. Same store and auth as `/artifacts`. A browser can't add an `Authorization` header to an `<img>`, so an app behind auth proxies it, as dots does.
+
+### Interrupts and resume
+
+Designed in `design/details/dots-operator.md` §2, not built yet: a run that parks on a `strict` call will end `RUN_FINISHED{outcome: interrupt}`, and a `/run` with AG-UI's `resume` entries will answer it. Until then a parked run ends `RunError{code: "deferred"}` (§5).
 
 ## 5. Event-vocabulary mapping — SwarmKit internal → AG-UI
 
@@ -68,9 +92,7 @@ Full examples will land here.
 | Archetype node enters | `StepStarted` | `stepName` (archetype id) |
 | Archetype node exits | `StepFinished` | `stepName` |
 | LLM text token stream | `TextMessageStart` → `TextMessageContent*` → `TextMessageEnd` | `messageId`, `role`, `delta` |
-| MCP tool call starts | `ToolCallStart` | `toolCallId`, `toolCallName` |
-| MCP tool call args stream | `ToolCallArgs*` | `toolCallId`, `delta` |
-| MCP tool call ends | `ToolCallEnd` + `ToolCallResult` | `toolCallId`, `messageId`, `content` |
+| Any skill call (`skill.executed` in the audit log) | `ToolCallStart` → `ToolCallArgs` → `ToolCallEnd` → `ToolCallResult`, **emitted since 1.281.0** | `toolCallId`, `toolCallName` (the skill id), `delta` (the audited arguments as JSON), `content` (text, plus an `image` part per desktop screenshot) |
 | `agent` skill → child topology | `SubagentStarted` → `SubagentFinished`/`SubagentError` | `subagentRunId`, `name`, `outcome` |
 | HITL approval gate hit | `RunFinished` with `outcome: {type: "interrupt", interrupts: [...]}` | per-interrupt `interruptId`, `kind`, `detail` |
 | Final success | `RunFinished` with `outcome: {type: "success"}` | `result` |
@@ -161,7 +183,7 @@ The existing `/run/{topology}` endpoint streams progress through `langgraph_comp
 - `RunError` — on job failure, or when it parks (`deferred`) or is interrupted
 - `RunFinished{cancelled}` — when it's stopped
 
-**Not emitted in v1 (deferred to v2):** `ToolCallStart`/`Args`/`End`/`Result`, `SubagentStarted`/`Finished`/`Error`, `Reasoning*`, `StepStarted`/`Finished`, `RunFinished{interrupt}` + `/resume`.
+**Emitted since 1.281.0:** `ToolCallStart`/`Args`/`End`/`Result`, read from the audit log rather than the string stream (§4). **Still not emitted:** `SubagentStarted`/`Finished`/`Error`, `Reasoning*`, `StepStarted`/`Finished`, `RunFinished{interrupt}` + `/resume`.
 
 **Workaround for consumers today:** build against the lifecycle + messages subset. If your UX needs tool-call rendering or sub-agent attribution, wait for v2 or render against the `/jobs/{id}/stream` path which carries the string progress verbatim.
 
