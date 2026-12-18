@@ -207,8 +207,12 @@ Every other Dot can turn files on with `files: true` in `dots.config.ts`.
    file to `/api/files` in one request (dots' server then uses simple-kb's chunked upload), since
    simple-kb needs the whole file's hash before an upload starts. `/api/files` has no `GET` for the
    original yet: simple-kb doesn't serve uploaded originals, so the chip names the file but doesn't
-   open it. *4b:* `skb` in the compose stack (with its extras and the speech engine), the
-   recording, and the guide.
+   open it. *4b done:* `skb` in the compose stack, the recording, and the guide
+   (`docs/site/guides/files-in-a-chat.md`). simple-kb runs with `--auth proxy` and a trusted
+   proxy no container has, so every caller needs a token: `--auth local --allow-remote` would
+   have made any container on the network its owner. Its first start writes dots' prefix token
+   to a volume that `swarmkit` and `dots-app` mount read-only (`SKB_TOKEN_FILE`), and installs
+   and chooses fdoc and Parakeet in the background.
 
 ## Test plan
 

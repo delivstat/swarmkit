@@ -9,6 +9,7 @@
 // Server-only: it reads SKB_URL and SKB_TOKEN, and node:crypto.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 /** The folder a chat's files go to inside its base. */
 export const CHAT_FOLDER = "chat";
@@ -22,12 +23,25 @@ export interface FilesConfig {
 	maxFileBytes: number;
 }
 
+/** The token from SKB_TOKEN, or from the file SKB_TOKEN_FILE names (compose shares it that way). */
+function tokenOf(env: Record<string, string | undefined>): string | undefined {
+	const given = env.SKB_TOKEN?.trim();
+	if (given) return given;
+	const file = env.SKB_TOKEN_FILE?.trim();
+	if (!file) return undefined;
+	try {
+		return readFileSync(file, "utf8").trim() || undefined;
+	} catch {
+		return undefined; // not written yet: simple-kb makes it on its first start
+	}
+}
+
 /** simple-kb's address and token, or undefined when files aren't set up. */
 export function filesConfig(
 	env: Record<string, string | undefined> = process.env,
 ): FilesConfig | undefined {
 	const url = env.SKB_URL?.trim().replace(/\/+$/, "");
-	const token = env.SKB_TOKEN?.trim();
+	const token = tokenOf(env);
 	if (!url || !token) return undefined;
 	const mb = Number(env.DOTS_MAX_FILE_MB ?? DEFAULT_MAX_FILE_MB);
 	const maxFileBytes = (Number.isFinite(mb) && mb > 0 ? mb : DEFAULT_MAX_FILE_MB) * 1024 * 1024;

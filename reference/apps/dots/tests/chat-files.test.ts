@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
 	BASE_EXPIRY_DAYS,
 	FilesError,
@@ -86,6 +89,25 @@ describe("filesConfig", () => {
 			maxFileBytes: 200 * 1024 * 1024,
 		});
 		expect(filesConfig({ ...env, DOTS_MAX_FILE_MB: "5" })?.maxFileBytes).toBe(5 * 1024 * 1024);
+	});
+});
+
+describe("filesConfig's token file", () => {
+	it("reads SKB_TOKEN_FILE when SKB_TOKEN isn't set", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "dots-"));
+		const file = path.join(dir, "token");
+		writeFileSync(file, "skb_from_file\n");
+		expect(filesConfig({ SKB_URL: "http://skb", SKB_TOKEN_FILE: file })?.token).toBe(
+			"skb_from_file",
+		);
+		expect(
+			filesConfig({ SKB_URL: "http://skb", SKB_TOKEN: "env", SKB_TOKEN_FILE: file })?.token,
+		).toBe("env");
+	});
+	it("is off while the file doesn't exist yet", () => {
+		expect(
+			filesConfig({ SKB_URL: "http://skb", SKB_TOKEN_FILE: "/nonexistent/token" }),
+		).toBeUndefined();
 	});
 });
 
