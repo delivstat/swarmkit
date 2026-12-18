@@ -999,6 +999,17 @@ export interface MCPServerElement {
      */
     permission_overrides?: { [key: string]: Permission };
     /**
+     * Values a run may put in this server's `endpoint`, as `{run.context.<key>}`
+     * (design/details/dots-files.md §5). Key: the run-context key; value: a regular expression
+     * the run's value must match in full. A run's context comes from its caller: an AG-UI run's
+     * `context` entries, or `context.<key>` labels. The value only narrows what the server's
+     * credential already allows, so use it to scope a server to one tenant's data
+     * (`http://kb:8765/mcp/{run.context.kb}` with `kb: "^dots-[0-9a-f]{16}$"`), never to widen
+     * access. A run without a matching value doesn't connect to the server, and its tools say
+     * why. transport=http only; `{run.context.…}` is read in `endpoint` and nowhere else.
+     */
+    run_context?: { [key: string]: string };
+    /**
      * Docker image for sandboxed servers. Defaults to swarmkit-mcp-sandbox (Python + mcp SDK).
      * Use node:22-slim for Node.js servers.
      */

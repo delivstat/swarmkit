@@ -18,6 +18,7 @@ import asyncio
 import base64
 import binascii
 import json
+import re
 import time
 import uuid
 from collections.abc import AsyncGenerator
@@ -194,6 +195,33 @@ def context_value(context: dict[str, Any] | list[Any], key: str) -> str:
     return ""
 
 
+#: Context entries the route reads itself; every other one is the run's context (dots-files.md §5).
+_ROUTE_CONTEXT = frozenset({"topology", "correlation_id"})
+_CONTEXT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_CONTEXT_VALUE_MAX = 256
+
+
+def run_context_labels(context: dict[str, Any] | list[Any]) -> dict[str, str]:
+    """The run's context as labels, `context.<key>`: what a run-scoped MCP server's endpoint reads
+    as `{run.context.<key>}`. Short string values with lowercase keys only; anything else is not
+    something an endpoint should be built from, and is left out."""
+    if isinstance(context, dict):
+        pairs = list(context.items())
+    else:
+        pairs = []
+        for entry in context:
+            if isinstance(entry, dict) and isinstance(entry.get("description"), str):
+                key = entry["description"].removeprefix(CONTEXT_PREFIX)
+                pairs.append((key, entry.get("value")))
+    out: dict[str, str] = {}
+    for key, value in pairs:
+        if key in _ROUTE_CONTEXT or not isinstance(key, str) or not _CONTEXT_KEY.match(key):
+            continue
+        if isinstance(value, str) and 0 < len(value) <= _CONTEXT_VALUE_MAX:
+            out[f"context.{key}"] = value
+    return out
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -257,7 +285,7 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         # design/details/spaces-pattern.md.
         caller_corr = context_value(body.context, "correlation_id")
         correlation_id = caller_corr or thread_id
-        labels = {"ag_ui.thread_id": thread_id}
+        labels = {"ag_ui.thread_id": thread_id, **run_context_labels(body.context)}
         if caller_corr:
             labels["ag_ui.correlation_source"] = "context"
         try:

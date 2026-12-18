@@ -86,10 +86,11 @@ This file is also published on the docs site at <https://delivstat.github.io/swa
 
 **Two tiers.** This `llms.txt` is the compact, link-first map. Its companion **[`llms-full.txt`](https://delivstat.github.io/swarmkit/llms-full.txt)** inlines the *full text* of the playbook, all 11 artifact references, and the core design notes into one file — fetch it once and you have the entire corpus, no link-following. Use `llms.txt` to navigate; use `llms-full.txt` when you want everything in context at once.
 
-**Status:** runtime v1.283.2 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 27 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
+**Status:** runtime v1.284.0 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 27 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
 
 ## Recent changes (newest first, by runtime version)
 
+- **1.284.0** — **feat(runtime):** MCP servers scoped to the run (#1209, dots-files.md §5). An `http` server's `endpoint` may read `{run.context.<key>}`, declared under `run_context: {<key>: <pattern>}`; the value is the run's label `context.<key>`, which an AG-UI run's `context` entries become. Only declared keys, only values matching in full; one session per resolved URL; `http` and `endpoint` only. dots gives each chat its own simple-kb base this way (`endpoint: http://skb:8765/mcp/{run.context.kb}`). Schema 1.61.0 adds `mcp_servers[].run_context`.
 - **1.283.2** — **fix(runtime):** the MCP tool-result cache is per session and per run (#1214). Under `swarmkit serve` it was keyed by server, tool and arguments only and never cleared, so the first answer to a read was everyone's for the life of the process: a per-user server's result reached other people, a run-scoped server's reached other chats, and a read whose answer changed (a search after adding a file) never changed. It now only deduplicates identical reads within one run, on the same session, and a run's entries are dropped when it ends.
 - **1.283.1** — **fix(runtime):** `transport: http` reaches streamable-HTTP MCP servers (#1212). The client spoke only the older HTTP+SSE transport, so a server that speaks streamable HTTP, the MCP transport since 2025-03-26 (simple-kb, Linear, Google's), refused it with 405 and the run saw an unexplained `TaskGroup` error. It now follows the spec's backwards-compatibility rule: POST an `initialize`; 2xx means streamable HTTP, 4xx means SSE, remembered per URL. A failure names the transport and the HTTP error. No workspace change.
 - **1.283.0** — **feat(runtime):** files in an AG-UI chat (#1209, `design/details/dots-files.md` §4). `POST /api/ag-ui/run` reads the trailing user turn's `image`, `audio`, `video` and `document` parts (and the pre-1.0 `binary` part). An image carried inline becomes a run attachment through the same function as `POST /run` (type sniffed, size-capped, a `run.attachments` audit record with its hash), so the model sees it. Every file is named in the run's input under "Attached by the person", with its kind and size, and where it can be read when the part's `metadata` gives `kb` and `path`. A URL is never fetched. A turn with only a file runs.
@@ -1394,7 +1395,7 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `identity` | Human-identity provider (`builtin`/`auth0`/`okta`/`google`/`azure-ad`/`oidc`). |
 | `model_providers` | Python-class registrations (`class`, `provider_id`, `config`) for a custom `ModelProvider`. The usual way to add a provider is a YAML file in `<workspace>/providers/` — see [Model provider](model-provider.md). |
 | `credentials` | Named credential **references** (never literals): each `{ source, config }` where `source` is `env`, `file`, or `oauth` (a token obtained by logging in from the portal, stored encrypted per owner and refreshed before a run — see [Connections](connections.md)). The cloud sources (`hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin`) are accepted by the schema and refused at resolution until a `SecretsProvider` is wired for them. |
-| `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, and governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`). |
+| `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`), and `run_context` (`{key: pattern}`: an `http` endpoint may read `{run.context.<key>}`, so each run connects to its own URL — see [Servers scoped to the run](#servers-scoped-to-the-run)). |
 | `storage` | Backends for `checkpoints`, `audit`, `runtime` (jobs/conversations/usage), `artifacts`, `memory`, `fleet` and `knowledge_bases` (`default_backend: sqlite \| postgres`) — each `sqlite` or `postgres`, following `storage.runtime` unless they declare their own block ([Storage](storage.md)). `storage.artifacts` additionally takes `database_url` (override the inherited connection URL) or, for the `s3` backend, `bucket` (needs the `boto3` optional dependency). |
 | `context_compression` | Opt-in read-side compression of bulk tool output: `backend` (`off` default / `columnar` / `headtail` / `plugin`, the last with `backend_class`), `min_bytes` (below which nothing is compressed), and `overrides[]` per surface — each with `match` (tool name glob) or `match_server` (glob on the backing MCP server id, e.g. `logs-*`) and its own `backend` / `min_bytes`. |
 | `planning` / `synthesis` | Workspace-default planning and synthesis config, overridable per topology. |
@@ -1447,6 +1448,34 @@ never taken from the request body.
 
 A run that can't park (no checkpointer, or a call from an MCP front door or the harness gateway,
 where there's no agent turn to save) waits inline and is then denied.
+
+### Servers scoped to the run
+
+An `http` server's `endpoint` may read a value from the run's context, so each run connects to its
+own URL. dots gives each chat its own simple-kb base this way:
+
+```yaml
+mcp_servers:
+  - id: chat-files
+    transport: http
+    endpoint: http://skb:8765/mcp/{run.context.kb}
+    credentials_ref: skb-dots
+    run_context:
+      kb: "^dots-[0-9a-f]{16}$"     # the pattern the run's value must match, in full
+```
+
+- **Where the value comes from:** the run's label `context.<key>`. An AG-UI run's `context`
+  entries become these labels (lowercase keys, string values up to 256 characters), and
+  `POST /run` takes them as `labels`.
+- **Only declared keys, only matching values.** A value that doesn't match its pattern in full,
+  or a run without one, can't connect; the server's tools say why. `dots-3f9a/../admin` never
+  rides in on a pattern meant for one id.
+- **One session per resolved URL,** so two runs with different values never share a connection.
+  Idle sessions close on the usual idle timeout.
+- **`http` only, and only `endpoint`.** A command, header or environment value built from a run's
+  input would be a way in rather than a way to narrow; the workspace refuses to load one.
+- **The credential still decides what's allowed.** The value only picks among what the server's
+  token may already reach.
 
 ### Serve authentication (`server.auth`)
 

@@ -995,6 +995,19 @@ class WorkspaceRuntime:
             await self._mcp_manager.close_all()
             self._session_active = False
 
+    async def _start_run_servers(self, topology: Any, *, start_all_required: bool) -> None:
+        """Start the MCP servers a run needs: every required one when this run owns them, and
+        always those scoped to this run's context (dots-files.md §5), which connect per run, under
+        serve too, whose ordinary servers started once at boot."""
+        if self._mcp_manager is None:
+            return
+        required = collect_required_servers(topology)
+        if start_all_required:
+            await self._mcp_manager.start_required(required)
+        start_scoped = getattr(self._mcp_manager, "start_scoped", None)
+        if inspect.iscoroutinefunction(start_scoped):  # a stand-in manager (a mock) has none
+            await start_scoped(required)
+
     async def run(  # noqa: PLR0915
         self,
         topology_name: str,
@@ -1092,9 +1105,7 @@ class WorkspaceRuntime:
         # using them, and closing them on the child's way out would take the parent down with it.
         # It still starts any the child needs that the parent did not.
         owns_mcp = not self._session_active and not _nested_run.get()
-        if self._mcp_manager is not None and (owns_mcp or _nested_run.get()):
-            required = collect_required_servers(topology)
-            await self._mcp_manager.start_required(required)
+        await self._start_run_servers(topology, start_all_required=owns_mcp or _nested_run.get())
         desktops_ended = False
         try:
             initial_task_plan: dict = previous_plan if previous_plan else {}  # type: ignore[type-arg]

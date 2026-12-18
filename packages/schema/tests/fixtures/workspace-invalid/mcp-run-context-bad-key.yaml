@@ -1,0 +1,12 @@
+# A run-context key must be lowercase snake_case: it is matched against `{run.context.<key>}`.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: chat-files
+  name: Chat Files
+mcp_servers:
+  - id: chat-files
+    transport: http
+    endpoint: http://skb:8765/mcp/{run.context.Kb}
+    run_context:
+      Kb: "^dots-[0-9a-f]{16}$"

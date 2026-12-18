@@ -17,7 +17,7 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `identity` | Human-identity provider (`builtin`/`auth0`/`okta`/`google`/`azure-ad`/`oidc`). |
 | `model_providers` | Python-class registrations (`class`, `provider_id`, `config`) for a custom `ModelProvider`. The usual way to add a provider is a YAML file in `<workspace>/providers/` — see [Model provider](model-provider.md). |
 | `credentials` | Named credential **references** (never literals): each `{ source, config }` where `source` is `env`, `file`, or `oauth` (a token obtained by logging in from the portal, stored encrypted per owner and refreshed before a run — see [Connections](connections.md)). The cloud sources (`hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin`) are accepted by the schema and refused at resolution until a `SecretsProvider` is wired for them. |
-| `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, and governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`). |
+| `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`), and `run_context` (`{key: pattern}`: an `http` endpoint may read `{run.context.<key>}`, so each run connects to its own URL — see [Servers scoped to the run](#servers-scoped-to-the-run)). |
 | `storage` | Backends for `checkpoints`, `audit`, `runtime` (jobs/conversations/usage), `artifacts`, `memory`, `fleet` and `knowledge_bases` (`default_backend: sqlite \| postgres`) — each `sqlite` or `postgres`, following `storage.runtime` unless they declare their own block ([Storage](storage.md)). `storage.artifacts` additionally takes `database_url` (override the inherited connection URL) or, for the `s3` backend, `bucket` (needs the `boto3` optional dependency). |
 | `context_compression` | Opt-in read-side compression of bulk tool output: `backend` (`off` default / `columnar` / `headtail` / `plugin`, the last with `backend_class`), `min_bytes` (below which nothing is compressed), and `overrides[]` per surface — each with `match` (tool name glob) or `match_server` (glob on the backing MCP server id, e.g. `logs-*`) and its own `backend` / `min_bytes`. |
 | `planning` / `synthesis` | Workspace-default planning and synthesis config, overridable per topology. |
@@ -70,6 +70,34 @@ never taken from the request body.
 
 A run that can't park (no checkpointer, or a call from an MCP front door or the harness gateway,
 where there's no agent turn to save) waits inline and is then denied.
+
+### Servers scoped to the run
+
+An `http` server's `endpoint` may read a value from the run's context, so each run connects to its
+own URL. dots gives each chat its own simple-kb base this way:
+
+```yaml
+mcp_servers:
+  - id: chat-files
+    transport: http
+    endpoint: http://skb:8765/mcp/{run.context.kb}
+    credentials_ref: skb-dots
+    run_context:
+      kb: "^dots-[0-9a-f]{16}$"     # the pattern the run's value must match, in full
+```
+
+- **Where the value comes from:** the run's label `context.<key>`. An AG-UI run's `context`
+  entries become these labels (lowercase keys, string values up to 256 characters), and
+  `POST /run` takes them as `labels`.
+- **Only declared keys, only matching values.** A value that doesn't match its pattern in full,
+  or a run without one, can't connect; the server's tools say why. `dots-3f9a/../admin` never
+  rides in on a pattern meant for one id.
+- **One session per resolved URL,** so two runs with different values never share a connection.
+  Idle sessions close on the usual idle timeout.
+- **`http` only, and only `endpoint`.** A command, header or environment value built from a run's
+  input would be a way in rather than a way to narrow; the workspace refuses to load one.
+- **The credential still decides what's allowed.** The value only picks among what the server's
+  token may already reach.
 
 ### Serve authentication (`server.auth`)
 
