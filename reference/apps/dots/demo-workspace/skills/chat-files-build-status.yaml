@@ -1,0 +1,17 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: chat-files-build-status
+  name: Chat files build status
+  description: "Whether the chat's attached files have been read yet: queued, running, succeeded or failed, with counts."
+category: capability
+implementation:
+  type: mcp_tool
+  server: chat-files
+  tool: build_status
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0

@@ -1,3 +1,4 @@
+import { chatBaseId, filesConfig } from "@/lib/chat-files";
 import { findDot } from "@/lib/dots.config";
 import { type NextRequest, NextResponse } from "next/server";
 
@@ -52,7 +53,14 @@ export async function POST(req: NextRequest): Promise<Response> {
 
 	// AG-UI defines `context` as a list of {description, value}; serve reads a dict (#1200). Keep
 	// a dict's keys, and drop list entries until serve reads them.
-	const given = body.context && !Array.isArray(body.context) ? body.context : {};
+	// The chat's files: the base is derived here, and overwrites anything the browser sent, so a
+	// run's MCP server scoped to `{run.context.kb}` can only ever reach this chat's base.
+	if (filesConfig() && dot.files !== false) {
+		extraContext.kb = chatBaseId(dot.id, body.threadId ?? `${dot.id}:default`);
+	}
+	// `kb` is only ever the proxy's: dropped from what the browser sent, files on or off.
+	const { kb: _ignored, ...given } =
+		body.context && !Array.isArray(body.context) ? body.context : ({} as Record<string, unknown>);
 	const forwarded = {
 		...body,
 		context: { ...given, ...extraContext },

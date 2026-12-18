@@ -5,6 +5,7 @@ import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import "@copilotkit/react-core/v2/styles.css";
 import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
+import { uploadToChat } from "@/lib/upload-to-chat";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
 	type ApprovalAnswer,
@@ -76,6 +77,20 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	const [approvals, setApprovals] = useState<PanelApproval[]>([]);
 	const [notice, setNotice] = useState<string>();
 	const [hasMessages, setHasMessages] = useState(false);
+	// Files: on when dots' server has simple-kb set up for this Dot (GET /api/files).
+	const [maxFileBytes, setMaxFileBytes] = useState(0);
+	useEffect(() => {
+		let live = true;
+		fetch(`/api/files?dotId=${encodeURIComponent(dot.id)}`)
+			.then((r) => (r.ok ? r.json() : { enabled: false }))
+			.then((b: { enabled?: boolean; maxFileBytes?: number }) => {
+				if (live) setMaxFileBytes(b.enabled ? (b.maxFileBytes ?? 0) : 0);
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [dot.id]);
 	const onEvent = useRef<(e: BaseEvent) => void>(() => {});
 	onEvent.current = (event: BaseEvent) => {
 		dispatch(event);
@@ -178,7 +193,19 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 						agentId="default"
 						threadId={`${dot.id}:default`}
 						labels={{ chatInputPlaceholder: `Message ${dot.name}…` }}
+						attachments={{
+							enabled: maxFileBytes > 0,
+							maxSize: maxFileBytes,
+							maxConcurrentUploads: 2,
+							onUpload: (file) => uploadToChat(dot.id, `${dot.id}:default`, file),
+							onUploadFailed: (e) => setNotice(e.message),
+						}}
 					/>
+					{notice && !showPanel ? (
+						<output className="block border-t border-border px-4 py-2 text-muted-foreground text-sm">
+							{notice}
+						</output>
+					) : null}
 					{otherApprovals.length > 0 ? (
 						<div className="border-t border-border p-3">
 							<ApprovalCards approvals={otherApprovals} onAnswer={answer} />
