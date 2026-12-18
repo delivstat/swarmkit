@@ -1400,10 +1400,14 @@ class WorkspaceRuntime:
         """A run that ended (not parked) ends the desktops it created (resumable-approvals.md §5).
 
         A run that parks is coming back to them; their holds and the adoption at the next server's
-        start keep them for it.
+        start keep them for it. Its cached tool results go the same way (#1214): a resumed run's
+        earlier reads are answered from them rather than repeated.
         """
         if not ended or self._mcp_manager is None:
             return
+        forget = getattr(self._mcp_manager, "forget_run", None)
+        if callable(forget):
+            forget(run_id)
         end = getattr(self._mcp_manager, "end_run_desktops", None)
         if not inspect.iscoroutinefunction(end):  # a stand-in manager (a mock) has nothing to end
             return

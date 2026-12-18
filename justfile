@@ -182,6 +182,10 @@ demo-ag-ui-files:
 demo-mcp-http-transports:
     uv run python packages/runtime/demos/mcp_http_transports.py
 
+# A run never gets another run's cached tool result (#1214).
+demo-result-cache-scope:
+    uv run python packages/runtime/demos/result_cache_scope.py
+
 # A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
 demo-ag-ui-desktop-stream:
     uv run python packages/runtime/demos/ag_ui_desktop_stream.py

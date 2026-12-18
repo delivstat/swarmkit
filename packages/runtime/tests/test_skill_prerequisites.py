@@ -246,6 +246,9 @@ class _Mgr:
 
     def cache_result(self, *_a: Any) -> None: ...
 
+    def forget_run(self, run_id: str) -> None:
+        return None
+
     async def call_tool(
         self, server_id: str, tool_name: str, arguments: dict[str, Any] | None = None
     ) -> _Resp:
