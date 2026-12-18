@@ -19,6 +19,8 @@ attribute *reads* off a parsed model differ. Every read goes through here.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -36,6 +38,7 @@ __all__ = [
     "MCPServerClass",
     "build_low_level_server",
     "mcp_server_class",
+    "streamable_http",
     "tool_input_schema",
     "tool_output_schema",
     "tool_read_only_hint",
@@ -127,3 +130,28 @@ def tool_read_only_hint(tool: Any) -> bool | None:
         return None
     hint = _read(annotations, "read_only_hint", "readOnlyHint")
     return bool(hint) if hint is not None else None
+
+
+@contextlib.asynccontextmanager
+async def streamable_http(
+    url: str, headers: dict[str, str] | None
+) -> AsyncIterator[tuple[Any, Any]]:
+    """A streamable-HTTP client transport, as ``(read, write)``, on either SDK (#1218).
+
+    1.x before 1.27 has only ``streamablehttp_client(url, headers=...)``. 1.27 adds
+    ``streamable_http_client``, and 2.x keeps only that one, with no ``headers`` argument: headers
+    go on an ``http_client`` built by ``create_mcp_http_client``. Importing the old name directly
+    made the runtime fail to import at all on 2.x."""
+    from mcp.client import streamable_http as sdk  # noqa: PLC0415
+    from mcp.shared._httpx_utils import create_mcp_http_client  # noqa: PLC0415
+
+    current = getattr(sdk, "streamable_http_client", None)
+    if current is None:
+        async with sdk.streamablehttp_client(url, headers=headers) as old:
+            yield old[0], old[1]
+        return
+    async with (
+        create_mcp_http_client(headers=headers) as http_client,
+        current(url, http_client=http_client) as transport,
+    ):
+        yield transport[0], transport[1]
