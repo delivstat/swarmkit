@@ -55,7 +55,14 @@ Starts a run. Request body: `RunAgentInput` (AG-UI canonical type). SwarmKit rea
 | The topology to run (required) | `{"description": "swarmkit.topology", "value": "<name>"}` | `{"topology": "<name>"}` |
 | A correlation id wider than the thread (e.g. a Space) | `{"description": "swarmkit.correlation_id", "value": "<id>"}` | `{"correlation_id": "<id>"}` |
 
-Other context entries are ignored. Since 1.282.1 (#1200) the list is accepted, as is a message `content` that is a list of content parts or absent. A client sends its whole history back, so both arrive on the second turn after any tool call; before 1.282.1 that was a 422. Only the trailing user message's text is read.
+Other context entries are ignored. Since 1.282.1 (#1200) the list is accepted, as is a message `content` that is a list of content parts or absent. A client sends its whole history back, so both arrive on the second turn after any tool call; before 1.282.1 that was a 422. The trailing user message's text is the run's input.
+
+**Files (1.283.0, #1209).** Its `image`, `audio`, `video` and `document` parts (and the pre-1.0 `binary` part) are read too:
+
+- **An image carried inline** (`source.type: "data"`) becomes a run attachment through the same function as `POST /run`: its type is sniffed from the bytes, it's size-capped (`SWARMKIT_ATTACHMENT_MAX_BYTES`, 20 MB), and a `run.attachments` audit record keeps its hash, never the bytes. The model sees it. A part that isn't a carriable image is refused with the same 422 as `POST /run`.
+- **Every file is named** in the run's input under "Attached by the person (N files):", with its kind and size. When the part's `metadata` has `kb` and `path`, the line says where it can be read (a knowledge base and page), which is how dots hands a Dot its chat's files (`design/details/dots-files.md`).
+- **A URL is never fetched:** serve makes no request to an address a client chose. A file nothing reads is still named, so the agent can say it can't open it.
+- **A turn with only a file runs;** its input is the list.
 
 Response: `text/event-stream`. One response = one run. Stream closes on `RunFinished` (success or cancelled; interrupt is designed, not yet emitted) or `RunError`. It closes whatever state the run reaches: since 1.280.1 (#1198) a run that parks or is stopped ends its stream, where before it stayed open forever.
 

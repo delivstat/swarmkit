@@ -174,6 +174,10 @@ demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
 demo-ag-ui-interrupt-resume:
     uv run python packages/runtime/demos/ag_ui_interrupt_resume.py
 
+# Files in an AG-UI chat: an inline image reaches the model, every file is named, no URL is fetched.
+demo-ag-ui-files:
+    uv run python packages/runtime/demos/ag_ui_files.py
+
 # A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
 demo-ag-ui-desktop-stream:
     uv run python packages/runtime/demos/ag_ui_desktop_stream.py

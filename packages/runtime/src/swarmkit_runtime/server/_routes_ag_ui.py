@@ -60,7 +60,7 @@ class _Message(BaseModel):
     `content` is whatever the spec allows: a string, a list of content parts (a user's text and
     images; a tool result's text and screenshots), or absent (an assistant turn that only called
     tools). A client sends its whole history back, so all three arrive after the first tool call
-    (#1200). Only the text is read."""
+    (#1200). Its text is the turn; its media parts are read by `files_of` (#1209)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -74,6 +74,90 @@ class _Message(BaseModel):
             parts = [p.get("text") for p in self.content if isinstance(p, dict)]
             return "\n".join(t for t in parts if isinstance(t, str) and t)
         return ""
+
+    def files(self) -> list[dict[str, Any]]:
+        """The message's media parts: `image`, `audio`, `video`, `document` (and the pre-1.0
+        `binary`). Read by :func:`files_of`."""
+        if not isinstance(self.content, list):
+            return []
+        return [p for p in self.content if isinstance(p, dict) and p.get("type") in _FILE_PARTS]
+
+
+_FILE_PARTS = frozenset({"image", "audio", "video", "document", "binary"})
+
+_KINDS = {
+    "application/pdf": "PDF",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word document",
+    "application/msword": "Word document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel spreadsheet",
+    "application/vnd.ms-excel": "Excel spreadsheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint",
+    "application/vnd.ms-powerpoint": "PowerPoint",
+    "text/csv": "CSV",
+    "text/plain": "text",
+    "text/markdown": "Markdown",
+    "text/html": "HTML",
+}
+
+
+def _size_text(size: int) -> str:
+    for unit, step in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
+        if size >= step:
+            return f"{size / step:.1f} {unit}"
+    return f"{size} bytes"
+
+
+def files_of(parts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    """A user turn's file parts (design/details/dots-files.md §4), as what the run gets:
+
+    - an `image` carried inline becomes a run attachment, resolved by the same function as
+      `POST /run` (type sniffed from the bytes, size-capped), so the model sees it;
+    - every file, including those images, gets a line in the run's input: its name, kind and size,
+      and where it can be read when the client said so (`metadata.kb` and `metadata.path`, a
+      knowledge base and page).
+
+    A URL is never fetched: serve makes no request to an address a client chose. A file nothing
+    here can read is still named, so the agent says it can't open it instead of answering as if
+    nothing was attached."""
+    attachments: list[dict[str, Any]] = []
+    lines: list[str] = []
+    for part in parts:
+        given = part.get("source")
+        source: dict[str, Any] = given if isinstance(given, dict) else {}
+        if part.get("type") == "binary":  # AG-UI before 1.0: the source's fields on the part
+            data, url = part.get("data"), part.get("url")
+            source = (
+                {"type": "data", "value": data, "mimeType": part.get("mimeType")}
+                if data
+                else {"type": "url", "value": url, "mimeType": part.get("mimeType")}
+            )
+        given_meta = part.get("metadata")
+        meta: dict[str, Any] = given_meta if isinstance(given_meta, dict) else {}
+        name = str(meta.get("filename") or part.get("filename") or f"{part.get('type')} file")
+        mime = str(source.get("mimeType") or meta.get("mimeType") or "")
+        size = meta.get("size")
+        inline = source.get("type") == "data" and isinstance(source.get("value"), str)
+        if inline:
+            value = source["value"]
+            size = len(value) * 3 // 4 - value.count("=", len(value) - 2)
+        image = part.get("type") == "image" or mime.startswith("image/")
+        if inline and image:
+            attachments.append({"data": source["value"], "name": name})
+        family = mime.split("/", maxsplit=1)[0] if "/" in mime else str(part.get("type"))
+        kind = _KINDS.get(mime) or family
+        facts = ", ".join(x for x in (kind, _size_text(size) if isinstance(size, int) else "") if x)
+        line = f"- {name} ({facts})" if facts else f"- {name}"
+        if meta.get("kb") and meta.get("path"):
+            line += f" — in knowledge base `{meta['kb']}` as `{meta['path']}`"
+        elif inline and image:
+            line += " — shown to you with this message"
+        else:
+            line += " — its content isn't in this message"
+        lines.append(line)
+    if not lines:
+        return attachments, ""
+    count = "1 file" if len(lines) == 1 else f"{len(lines)} files"
+    return attachments, f"Attached by the person ({count}):\n" + "\n".join(lines)
 
 
 class RunAgentInput(BaseModel):
@@ -154,10 +238,15 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         thread_id = (body.threadId or _ulid_like()).strip() or _ulid_like()
         # v1 reads only the trailing user turn; the rest is logged but not forwarded. See the
         # handoff guide's Gotcha 2 for the rationale.
-        last_user = next(
-            (m.text() for m in reversed(body.messages) if m.role == "user" and m.text()),
-            "",
+        # The trailing user turn, even one that is only files.
+        turn = next(
+            (m for m in reversed(body.messages) if m.role == "user" and (m.text() or m.files())),
+            None,
         )
+        last_user = turn.text() if turn else ""
+        attachments, attached = files_of(turn.files()) if turn else ([], "")
+        if attached:
+            last_user = f"{last_user}\n\n{attached}" if last_user else attached
 
         canary, store, cfg, semaphore = _app_state_run_deps(request)
 
@@ -184,7 +273,7 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
                 correlation_id=correlation_id,
                 labels=labels,
                 parent_job_id=None,
-                attachments=[],
+                attachments=attachments,
                 enqueue_only=getattr(request.app.state, "enqueue_only", False),
                 queue_max_depth=getattr(request.app.state, "queue_max_depth", 0),
             )

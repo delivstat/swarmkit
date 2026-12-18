@@ -10,9 +10,11 @@ response shape differs, nothing else does.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import shutil
+import socket
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -616,3 +618,171 @@ def test_attach_to_an_unknown_job_is_a_404(client: TestClient) -> None:
     response = client.post("/api/ag-ui/run/attach", json={"jobId": "no-such-job"})
     assert response.status_code == 404
     assert "GET /events?run_id=" in response.json()["detail"]
+
+
+# --- files in a chat (design/details/dots-files.md §4, #1209) ---------------------------------
+
+# A 1x1 PNG: real bytes, so the type is sniffed rather than declared.
+_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def _file_turn(
+    topology: str, *parts: dict[str, object], text: str = "what is this?"
+) -> dict[str, object]:
+    content: list[dict[str, object]] = [{"type": "text", "text": text}] if text else []
+    return {
+        "threadId": "t-files",
+        "messages": [{"id": "u1", "role": "user", "content": [*content, *parts]}],
+        "context": [{"description": "swarmkit.topology", "value": topology}],
+    }
+
+
+def _job_of(client: TestClient, response_text: str) -> dict[str, object]:
+    started = next(e for e in _events(response_text) if e["type"] == "RUN_STARTED")
+    job_id = started.get("runId")
+    jobs = client.get("/jobs").json()
+    match = [j for j in jobs if j["job_id"] == job_id] or jobs[-1:]
+    return dict(client.get(f"/jobs/{match[0]['job_id']}").json())
+
+
+def test_files_of_names_every_file_and_carries_inline_images() -> None:
+    from swarmkit_runtime.server._routes_ag_ui import files_of  # noqa: PLC0415
+
+    attachments, text = files_of(
+        [
+            {
+                "type": "image",
+                "source": {"type": "data", "value": _PNG, "mimeType": "image/png"},
+                "metadata": {"filename": "screen.png"},
+            },
+            {
+                "type": "document",
+                "source": {
+                    "type": "url",
+                    "value": "/api/files/dots-3f9a/chat/budget.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                },
+                "metadata": {
+                    "filename": "budget.xlsx",
+                    "size": 2_202_009,
+                    "kb": "dots-3f9a",
+                    "path": "sources/chat/budget.md",
+                },
+            },
+            {"type": "video", "source": {"type": "url", "value": "https://example.com/a.mp4"}},
+        ]
+    )
+    assert attachments == [{"data": _PNG, "name": "screen.png"}]
+    assert text.splitlines() == [
+        "Attached by the person (3 files):",
+        "- screen.png (image, 70 bytes) — shown to you with this message",
+        "- budget.xlsx (Excel spreadsheet, 2.1 MB) — in knowledge base `dots-3f9a` as "
+        "`sources/chat/budget.md`",
+        "- video file (video) — its content isn't in this message",
+    ]
+
+
+def test_a_pre_1_0_binary_part_is_read_too() -> None:
+    from swarmkit_runtime.server._routes_ag_ui import files_of  # noqa: PLC0415
+
+    attachments, text = files_of(
+        [{"type": "binary", "mimeType": "image/png", "data": _PNG, "filename": "old.png"}]
+    )
+    assert attachments == [{"data": _PNG, "name": "old.png"}]
+    assert "- old.png" in text
+
+
+def test_an_attached_image_reaches_the_run_and_a_document_is_named(client: TestClient) -> None:
+    topology = _topology(client)
+    r = client.post(
+        "/api/ag-ui/run",
+        json=_file_turn(
+            topology,
+            {
+                "type": "image",
+                "source": {"type": "data", "value": _PNG, "mimeType": "image/png"},
+                "metadata": {"filename": "screen.png"},
+            },
+            {
+                "type": "document",
+                "source": {"type": "url", "value": "/api/files/dots-3f9a/chat/report.pdf"},
+                "metadata": {
+                    "filename": "report.pdf",
+                    "kb": "dots-3f9a",
+                    "path": "sources/chat/report.md",
+                },
+            },
+        ),
+    )
+    assert r.status_code == 200, r.text
+    job = _job_of(client, r.text)
+    assert str(job["input"]).startswith("what is this?\n\nAttached by the person (2 files):")
+    assert "`sources/chat/report.md`" in str(job["input"])
+    attached = [
+        e for e in client.get("/audit?limit=200").json() if e["event_type"] == "run.attachments"
+    ]
+    assert attached, "the image should be recorded as the run's attachment"
+    record = attached[0]["payload"]["attachments"][0]
+    assert record["name"] == "screen.png" and record["media_type"] == "image/png"
+    assert "data" not in record  # the hash, never the bytes
+
+
+def test_a_turn_with_only_a_file_still_runs(client: TestClient) -> None:
+    topology = _topology(client)
+    r = client.post(
+        "/api/ag-ui/run",
+        json=_file_turn(
+            topology,
+            {"type": "document", "source": {"type": "url", "value": "/x/notes.txt"}},
+            text="",
+        ),
+    )
+    assert r.status_code == 200, r.text
+    assert str(_job_of(client, r.text)["input"]).startswith("Attached by the person (1 file):")
+
+
+def test_a_bad_inline_image_is_refused_like_post_run(client: TestClient) -> None:
+    topology = _topology(client)
+    not_an_image = base64.b64encode(b"%PDF-1.7 pretending").decode()
+    r = client.post(
+        "/api/ag-ui/run",
+        json=_file_turn(
+            topology,
+            {
+                "type": "image",
+                "source": {"type": "data", "value": not_an_image, "mimeType": "image/png"},
+            },
+        ),
+    )
+    by_run = client.post(
+        f"/run/{topology}",
+        json={"input": "what is this?", "attachments": [{"data": not_an_image, "name": "x"}]},
+    )
+    assert r.status_code == by_run.status_code == 422
+    assert "cannot yet be put in a message" in r.text
+
+
+def test_a_files_url_is_never_fetched(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """serve makes no request to an address a client chose: any connection attempt fails the
+    test."""
+    tried: list[object] = []
+
+    def refuse(self: socket.socket, address: object) -> None:
+        tried.append(address)
+        raise OSError("no outbound connections in this test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    topology = _topology(client)
+    r = client.post(
+        "/api/ag-ui/run",
+        json=_file_turn(
+            topology,
+            {"type": "document", "source": {"type": "url", "value": "http://169.254.169.254/meta"}},
+            {"type": "image", "source": {"type": "url", "value": "http://10.0.0.1/x.png"}},
+        ),
+    )
+    assert r.status_code == 200, r.text
+    assert tried == []
