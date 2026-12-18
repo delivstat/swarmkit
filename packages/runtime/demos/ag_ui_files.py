@@ -66,7 +66,7 @@ def main() -> int:
         tried.append(address)
         raise OSError("this demo allows no outbound connections")
 
-    socket.socket.connect = refuse  # type: ignore[method-assign]
+    socket.socket.connect = refuse  # type: ignore[method-assign,assignment]
     with tempfile.TemporaryDirectory(prefix="ag-ui-files-") as tmp:
         ws = Path(tmp) / "workspace"
         shutil.copytree(ROOT / "examples" / "hello-swarm" / "workspace", ws)
