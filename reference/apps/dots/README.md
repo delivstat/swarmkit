@@ -68,6 +68,31 @@ With `SESSION_SECRET` set it signs its own session cookie instead of typing a pa
 
 The panel reads the same AG-UI stream as the chat (`lib/operator-feed.ts`); screenshots, Stop and reattach go through three proxy routes (`/api/artifacts/raw/*`, `/api/jobs/<id>/stop`, `/api/ag-ui/attach`), so the browser never talks to serve directly.
 
+## The Files Dot: answers from files you attach
+
+Attach files with **+** in a chat (PDFs, Office files, images, recordings) and ask about them. Each chat's files go to a [simple-kb](https://pypi.org/project/simple-kb/) base of its own, `dots-` plus 16 hex characters of the chat's hash, which simple-kb reads with its extras installed (`simple-kb[serve,formats,ocr,media]`): fdoc for PDFs, Docling for Office files, OCR for images, transcripts for recordings. The agent searches only that base and cites the file and where in it. Design: [`design/details/dots-files.md`](../../../design/details/dots-files.md).
+
+Files are on when dots' server has `SKB_URL` and `SKB_TOKEN`. The token is made with `skb token create dots --create-prefix dots-`: it can create and manage only the bases dots makes, and nothing else on that simple-kb. A Dot can opt out with `files: false` in `lib/dots.config.ts`.
+
+How a file gets to the agent:
+
+- **Upload:** `POST /api/files?dotId=&threadId=` puts it in the chat's base with simple-kb's resumable upload and starts its build. The base is derived from the Dot and the thread; the browser never names it. `DOTS_MAX_FILE_MB` (default 200) caps a file.
+- **The message:** the file travels as an AG-UI part whose metadata names the base and path. A small image (5 MB or less) is also sent inline, so the model sees it.
+- **The agent:** the proxy sets `context.kb` server-side, overwriting anything the browser sent. The workspace's `chat-files` MCP server reaches `<simple-kb>/mcp/{run.context.kb}`, so a run can only ever read its own chat's base.
+
+To try it without paid model calls, serve the demo workspace with a real simple-kb and a scripted Files agent:
+
+```bash
+# terminal 1 — in the main repo; starts simple-kb (via uvx) and makes the token
+uv run python packages/runtime/demos/dots_files_serve.py --port 8199 --env-out /tmp/dots-files.env
+
+# terminal 2
+set -a; . /tmp/dots-files.env; set +a
+SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
+```
+
+The demo installs `simple-kb[serve]` only, which reads Markdown and text. Open the Files Dot, attach `scripts/fixtures/q3-report.md` and ask "What was the Q3 total?". `scripts/files-flow.mjs` drives and checks that flow (`SESSION_SECRET=… node scripts/files-flow.mjs [--shots <dir>]`).
+
 ## Structure
 
 ```

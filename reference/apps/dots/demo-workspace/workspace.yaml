@@ -4,3 +4,22 @@ metadata:
   id: dots-demo
   name: Dots demo workspace
   description: Three minimal topologies matching the dots app's built-in Dots. Uses SWARMKIT_PROVIDER=mock so no API keys are needed.
+
+# Files attached in a chat (design/details/dots-files.md). Each run reaches only its own chat's
+# simple-kb base: dots' proxy sets `context.kb` server-side, and simple-kb's /mcp/<base> refuses
+# every other base. Connected per run, not at boot. The token is dots' `--create-prefix dots-`
+# token: it can only reach the bases dots made for chats.
+mcp_servers:
+  - id: chat-files
+    transport: http
+    endpoint: ${SKB_URL:-http://skb:8765}/mcp/{run.context.kb}
+    credentials_ref: skb-dots
+    permission: cautious
+    run_context:
+      kb: "^dots-[0-9a-f]{16}$"
+
+credentials:
+  skb-dots:
+    source: env
+    config:
+      env: SKB_TOKEN

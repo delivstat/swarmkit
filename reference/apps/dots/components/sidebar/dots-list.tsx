@@ -5,6 +5,7 @@ import type { Space } from "@/lib/spaces.config";
 import { cn } from "@/lib/utils";
 import {
 	ChartNoAxesColumn,
+	FileSearch,
 	Folder,
 	GitFork,
 	Monitor,
@@ -23,6 +24,7 @@ const ICONS: Record<string, React.ElementType> = {
 	github: GitFork,
 	sparkles: Sparkles,
 	monitor: Monitor,
+	files: FileSearch,
 };
 
 const UTILITY_LINKS: Array<{ href: string; label: string; icon: React.ElementType }> = [

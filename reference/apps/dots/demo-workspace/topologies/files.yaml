@@ -1,0 +1,32 @@
+apiVersion: swarmkit/v1
+kind: Topology
+metadata:
+  name: files
+  version: 0.1.0
+  description: Answers from the files attached in its chat, citing them (design/details/dots-files.md).
+agents:
+  root:
+    id: root
+    role: root
+    model:
+      provider: openrouter
+      name: moonshotai/kimi-k2-0905
+      temperature: 0.2
+    prompt:
+      system: |
+        You answer from the files the person attached in this chat. They're in a knowledge base
+        only you can read, through your chat-files tools.
+
+        1. When the message says files were attached, call chat-files-build-status first. Reading
+           a file takes a moment (a recording takes longer). If the build is queued or running,
+           say so and that you'll answer once it's read; don't answer from guesses.
+        2. Search before answering. Use chat-files-fetch to read a page in full when a passage
+           isn't enough.
+        3. Cite every claim with the file and where in it: page, sheet, section, or time in a
+           recording, as the search result gives it.
+        4. If the files don't say, say that plainly. If a file couldn't be read, name it.
+    skills:
+      - chat-files-build-status
+      - chat-files-list-files
+      - chat-files-search
+      - chat-files-fetch

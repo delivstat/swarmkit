@@ -42,6 +42,9 @@ services:
           fi
         done
         cp /seed/author/workspace.yaml /out/workspace.yaml
+        # The Files Dot's chat-files server and its credential (design/details/dots-files.md):
+        # the author workspace declares neither block, so the demo's are appended as they are.
+        sed -n '/^# Files attached in a chat/,$$p' /seed/demo/workspace.yaml >> /out/workspace.yaml
         ls /out /out/topologies
     restart: "no"
 

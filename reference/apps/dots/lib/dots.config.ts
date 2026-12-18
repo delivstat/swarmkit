@@ -21,6 +21,9 @@ export interface Dot {
 	topology: string;
 	greeting: string;
 	renderers: string[];
+	/** Files attached in its chat go to a simple-kb base its agent can search (design/details/
+	 * dots-files.md). On when simple-kb is set up (SKB_URL, SKB_TOKEN), unless this is false. */
+	files?: boolean;
 }
 
 export const BUILT_IN_DOTS: Dot[] = [
@@ -75,6 +78,19 @@ export const BUILT_IN_DOTS: Dot[] = [
 		icon: "monitor",
 		topology: "operator",
 		greeting: "What should I do on a desktop? You'll see each step, and approve the risky ones.",
+		renderers: [],
+	},
+	{
+		// Answers from files attached in its chat: PDFs, Office files, images, recordings. They go
+		// to a simple-kb base for this chat only, and it cites page, sheet or time
+		// (design/details/dots-files.md). Needs SKB_URL and SKB_TOKEN.
+		id: "files",
+		name: "Files",
+		role: "Answers from the files you attach",
+		icon: "files",
+		topology: "files",
+		greeting:
+			"Attach files with + (PDFs, Office files, images, recordings) and ask about them. I'll cite where each answer comes from.",
 		renderers: [],
 	},
 ];

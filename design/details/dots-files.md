@@ -149,7 +149,7 @@ mcp_servers:
   - id: chat-files
     transport: http
     endpoint: http://skb:8765/mcp/{run.context.kb}
-    credentials_ref: credentials:skb-dots
+    credentials_ref: skb-dots          # a workspace `credentials` entry (source: env, SKB_TOKEN)
     run_context:
       kb: "^dots-[0-9a-f]{16}$"      # the only key it may read, and what its value must be
 ```
@@ -203,6 +203,12 @@ Every other Dot can turn files on with `files: true` in `dots.config.ts`.
 3. **Run-scoped MCP servers** (section 5): schema, validation, gateway, audit, docs.
 4. **dots files:** `/api/files`, the per-chat base, the proxy's `context.kb`, the attach button,
    the Files Dot, `skb` in compose, a browser test, a recording, docs.
+   *4a done:* everything but compose and the recording. One change from §2: the browser sends a
+   file to `/api/files` in one request (dots' server then uses simple-kb's chunked upload), since
+   simple-kb needs the whole file's hash before an upload starts. `/api/files` has no `GET` for the
+   original yet: simple-kb doesn't serve uploaded originals, so the chip names the file but doesn't
+   open it. *4b:* `skb` in the compose stack (with its extras and the speech engine), the
+   recording, and the guide.
 
 ## Test plan
 
