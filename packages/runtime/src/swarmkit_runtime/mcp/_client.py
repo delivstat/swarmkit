@@ -194,7 +194,8 @@ class MCPClientManager:
             asyncio.Queue[tuple[Callable[[], Coroutine[Any, Any, Any]], asyncio.Future[Any]] | None]
             | None
         ) = None
-        self._tool_cache: dict[str, str] = {}
+        #: ``{run_id: {key: result}}``: a run's identical reads, dropped when it ends (#1214).
+        self._tool_cache: dict[str, dict[str, str]] = {}
         self._cache_hits = 0
         self._cache_misses = 0
         #: Resolves credential refs, refreshing OAuth tokens at the point of use. Optional so a
@@ -618,13 +619,22 @@ class MCPClientManager:
             return str(self._workspace_root)
         return None
 
-    @staticmethod
-    def _cache_key(server_id: str, tool_name: str, arguments: dict[str, Any] | None) -> str:
-        raw = _json.dumps(
-            {"s": server_id, "t": tool_name, "a": arguments or {}},
-            sort_keys=True,
-        )
-        return hashlib.sha256(raw.encode()).hexdigest()[:16]
+    def _cache_key(
+        self, server_id: str, tool_name: str, arguments: dict[str, Any] | None
+    ) -> tuple[str, str] | None:
+        """``(run, key)`` for a tool result, or None when it mustn't be cached (#1214).
+
+        Keyed by the **session** the call uses, so a per-user server's result stays with its owner
+        and a run-scoped server's with its endpoint, and bucketed by the **run**, so the cache only
+        deduplicates identical reads within one run. Under ``swarmkit serve`` one manager serves
+        every run and every person; keyed by server, tool and arguments alone, the first answer
+        was everyone's, for good."""
+        try:
+            session = self._session_key(server_id)
+        except LookupError:
+            return None  # this run can't reach the server at all; nothing to look up
+        raw = _json.dumps({"s": session, "t": tool_name, "a": arguments or {}}, sort_keys=True)
+        return current_run_id() or "", hashlib.sha256(raw.encode()).hexdigest()
 
     def get_cached_result(
         self,
@@ -632,9 +642,11 @@ class MCPClientManager:
         tool_name: str,
         arguments: dict[str, Any] | None,
     ) -> str | None:
-        """Return cached tool result, or None if not cached."""
+        """This run's earlier result for the same call on the same session, or None."""
         key = self._cache_key(server_id, tool_name, arguments)
-        return self._tool_cache.get(key)
+        if key is None:
+            return None
+        return self._tool_cache.get(key[0], {}).get(key[1])
 
     def cache_result(
         self,
@@ -643,9 +655,14 @@ class MCPClientManager:
         arguments: dict[str, Any] | None,
         result: str,
     ) -> None:
-        """Cache a successful tool result."""
+        """Keep a successful tool result for the rest of this run."""
         key = self._cache_key(server_id, tool_name, arguments)
-        self._tool_cache[key] = result
+        if key is not None:
+            self._tool_cache.setdefault(key[0], {})[key[1]] = result
+
+    def forget_run(self, run_id: str) -> None:
+        """Drop a finished run's cached results."""
+        self._tool_cache.pop(run_id, None)
 
     def clear_cache(self) -> None:
         """Clear the tool result cache."""
@@ -658,7 +675,7 @@ class MCPClientManager:
         return {
             "hits": self._cache_hits,
             "misses": self._cache_misses,
-            "size": len(self._tool_cache),
+            "size": sum(len(results) for results in self._tool_cache.values()),
         }
 
     async def call_tool(

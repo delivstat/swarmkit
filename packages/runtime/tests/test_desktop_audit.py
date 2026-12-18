@@ -135,6 +135,9 @@ class _DesktopServer:
     def cache_result(self, *args: Any, **kwargs: Any) -> None:
         return None
 
+    def forget_run(self, run_id: str) -> None:
+        return None
+
     async def call_tool(self, server_id: str, tool_name: str, arguments: Any) -> Any:
         content = [
             SimpleNamespace(type="text", text="Clicked (10, 20)."),
