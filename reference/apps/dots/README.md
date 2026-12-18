@@ -70,15 +70,17 @@ The panel reads the same AG-UI stream as the chat (`lib/operator-feed.ts`); scre
 
 ## The Files Dot: answers from files you attach
 
-Attach files with **+** in a chat (PDFs, Office files, images, recordings) and ask about them. Each chat's files go to a [simple-kb](https://pypi.org/project/simple-kb/) base of its own, `dots-` plus 16 hex characters of the chat's hash, which simple-kb reads with its extras installed (`simple-kb[serve,formats,ocr,media]`): fdoc for PDFs, Docling for Office files, OCR for images, transcripts for recordings. The agent searches only that base and cites the file and where in it. Design: [`design/details/dots-files.md`](../../../design/details/dots-files.md).
+Attach files with **+** in a chat (PDFs, Office files, images, recordings) and ask about them. Each chat's files go to a [simple-kb](https://pypi.org/project/simple-kb/) base of its own, `dots-` plus 16 hex characters of the chat's hash, which simple-kb reads with its extras installed (`simple-kb[serve,formats,ocr,media]`): fdoc for PDFs, Docling for Office files, OCR for images, transcripts for recordings. The agent searches only that base and cites the file and where in it. Design: [`design/details/dots-files.md`](../../../design/details/dots-files.md); a guide for any chat app: [Answer from files attached in a chat](../../../docs/site/guides/files-in-a-chat.md).
 
-Files are on when dots' server has `SKB_URL` and `SKB_TOKEN`. The token is made with `skb token create dots --create-prefix dots-`: it can create and manage only the bases dots makes, and nothing else on that simple-kb. A Dot can opt out with `files: false` in `lib/dots.config.ts`.
+Files are on when dots' server has `SKB_URL` and `SKB_TOKEN` (or `SKB_TOKEN_FILE`, a file holding it). The token is made with `skb token create dots --create-prefix dots-`: it can create and manage only the bases dots makes, and nothing else on that simple-kb. A Dot can opt out with `files: false` in `lib/dots.config.ts`.
 
 How a file gets to the agent:
 
 - **Upload:** `POST /api/files?dotId=&threadId=` puts it in the chat's base with simple-kb's resumable upload and starts its build. The base is derived from the Dot and the thread; the browser never names it. `DOTS_MAX_FILE_MB` (default 200) caps a file.
 - **The message:** the file travels as an AG-UI part whose metadata names the base and path. A small image (5 MB or less) is also sent inline, so the model sees it.
 - **The agent:** the proxy sets `context.kb` server-side, overwriting anything the browser sent. The workspace's `chat-files` MCP server reaches `<simple-kb>/mcp/{run.context.kb}`, so a run can only ever read its own chat's base.
+
+**In the compose stack** (`docker compose up --build`), a `skb` service runs simple-kb with nothing published to the host. On its first start it makes dots' token in the `skb-token` volume, which `swarmkit` and `dots-app` read, and downloads fdoc and the speech engine in the background. Every caller needs a token (`--auth proxy` with no trusted proxy), so the scoped token is the only way in. Its image reads PDFs, Office files, images and recordings; `SKB_EXTRAS=serve docker compose up --build` builds a much smaller one that reads text and Markdown only. The engines download about 700 MB on the first start (fdoc, and Parakeet for speech) into the `skb-data` volume.
 
 To try it without paid model calls, serve the demo workspace with a real simple-kb and a scripted Files agent:
 

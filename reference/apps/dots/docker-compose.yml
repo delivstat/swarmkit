@@ -48,11 +48,40 @@ services:
         ls /out /out/topologies
     restart: "no"
 
+  # simple-kb: each chat's attached files go to a base of their own, which the Files Dot
+  # searches (design/details/dots-files.md). On its first start it makes the token dots and
+  # swarmkit share, scoped to bases named dots-*, and writes it to the skb-token volume. Not
+  # published to the host: only the two services below reach it, each with that token.
+  skb:
+    build:
+      context: .
+      dockerfile: skb/Dockerfile
+      args:
+        # serve,formats,ocr,media reads PDFs, Office files, images and recordings.
+        # SKB_EXTRAS=serve builds a much smaller image that reads text and Markdown only.
+        SKB_EXTRAS: ${SKB_EXTRAS:-serve,formats,ocr,media}
+    environment:
+      - SKB_TOKEN_FILE=/skb-token/token
+    volumes:
+      - skb-data:/data
+      - skb-token:/skb-token
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /skb-token/token && python -c \"import socket; socket.create_connection(('127.0.0.1', 8765), 2)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    restart: unless-stopped
+
   swarmkit:
     build:
       context: ../../..
       dockerfile: reference/apps/dots/Dockerfile.swarmkit
+    # The Files Dot's chat-files server authenticates with SKB_TOKEN (the workspace's
+    # skb-dots credential, source env); it lives in the skb-token volume, so read it at start.
+    entrypoint: ["sh", "-c", "export SKB_TOKEN=\"$$(cat /skb-token/token)\"; exec swarmkit \"$$@\"", "swarmkit"]
     environment:
+      - SKB_URL=http://skb:8765
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
       - SWARMKIT_HOST=0.0.0.0
       # The Author's create-dot tool writes new topologies here. Matches the shared mount.
@@ -89,12 +118,15 @@ services:
       - ${SWARMKIT_PUBLIC_SERVE_URL:-https://dots-serve.delivstat.com}
     volumes:
       - dots-workspace:/workspace
+      - skb-token:/skb-token:ro
     ports:
       # Host port 8099 keeps the Cloudflare tunnel wiring stable with the dev-up.sh script.
       - "8099:8000"
     depends_on:
       seed:
         condition: service_completed_successfully
+      skb:
+        condition: service_healthy
     restart: unless-stopped
 
   dots-app:
@@ -111,6 +143,9 @@ services:
       - .env.docker
     environment:
       - SWARMKIT_URL=http://swarmkit:8000
+      # Files in a chat (lib/chat-files.ts): off unless both resolve.
+      - SKB_URL=http://skb:8765
+      - SKB_TOKEN_FILE=/skb-token/token
     ports:
       # Host port 3509 keeps the Cloudflare tunnel wiring stable with the dev-up.sh script.
       - "3509:3500"
@@ -119,6 +154,9 @@ services:
     restart: unless-stopped
     volumes:
       - dots-workspace:/app/workspace
+      - skb-token:/skb-token:ro
 
 volumes:
   dots-workspace:
+  skb-data:
+  skb-token:
