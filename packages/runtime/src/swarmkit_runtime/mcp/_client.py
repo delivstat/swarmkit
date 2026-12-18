@@ -34,9 +34,11 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 if TYPE_CHECKING:
     from typing import TextIO
 
+import httpx
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import CallToolResult
 from swarmkit_schema.models.workspace import McpServer
 
@@ -591,12 +593,7 @@ class MCPClientManager:
         if resolved:
             headers["Authorization"] = f"Bearer {resolved}"
             self._session_credentials[self._session_key(config.server_id)] = resolved
-        transport = await stack.enter_async_context(
-            sse_client(url=config.endpoint, headers=headers or None)
-        )
-        session = await stack.enter_async_context(ClientSession(*transport))
-        await session.initialize()
-        return session
+        return await _open_http(config.server_id, config.endpoint, headers or None, stack)
 
     def get_permission(self, server_id: str, tool_name: str) -> PermissionTier:
         """Resolve the effective permission tier for a server+tool.
@@ -882,6 +879,87 @@ class MCPClientManager:
 #: schema's identifier pattern) nor an identity that survived auth can contain it, so two owners
 #: cannot be forged into one key.
 _KEY_SEP = "\x00"
+
+
+async def _open_http(
+    server_id: str, url: str, headers: dict[str, str] | None, stack: AsyncExitStack
+) -> ClientSession:
+    """Open an HTTP MCP session the way the spec's backwards-compatibility rule says (#1212):
+    POST an ``initialize`` request; a server that accepts it speaks **streamable HTTP**, the
+    transport since 2025-03-26, and one that answers 4xx gets the older HTTP+SSE transport.
+
+    This used to be SSE only, so a streamable-HTTP server (simple-kb, Google's) refused the GET
+    with 405 and the run saw an unexplained ``TaskGroup`` error. Probing with a plain request,
+    rather than opening one transport and falling back when it fails, keeps a failed attempt's
+    task group from leaving a cancellation behind on this task."""
+    streamable = _TRANSPORT_SEEN.get(url)
+    if streamable is None:
+        streamable = await _speaks_streamable_http(url, headers)
+        _TRANSPORT_SEEN[url] = streamable
+    opener = (
+        streamablehttp_client(url, headers=headers)
+        if streamable
+        else sse_client(url=url, headers=headers)
+    )
+    name = (
+        "streamable HTTP"
+        if streamable
+        else "SSE, after the server refused a streamable HTTP initialize"
+    )
+    try:
+        transport = await stack.enter_async_context(opener)
+        session = await stack.enter_async_context(ClientSession(transport[0], transport[1]))
+        await session.initialize()
+    except Exception as exc:
+        _TRANSPORT_SEEN.pop(url, None)
+        raise ConnectionError(
+            f"MCP server '{server_id}' at {url} (over {name}): {_first_cause(exc)}"
+        ) from exc
+    _logger.info("MCP server %r connected over %s", server_id, name)
+    return session
+
+
+#: Which transport each URL answered on, so a reconnect doesn't probe again.
+_TRANSPORT_SEEN: dict[str, bool] = {}
+
+
+async def _speaks_streamable_http(url: str, headers: dict[str, str] | None) -> bool:
+    """POST an ``initialize`` and see: 2xx is streamable HTTP; 4xx (the spec names 404 and 405)
+    means try SSE. A session the probe opened is ended with DELETE, as the spec asks."""
+    body = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "swarmkit-transport-probe", "version": "1"},
+        },
+    }
+    sent = {
+        **(headers or {}),
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+        try:
+            response = await client.post(url, json=body, headers=sent)
+        except httpx.HTTPError:
+            return True  # unreachable either way: let the streamable client report it
+        if 400 <= response.status_code < 500 and response.status_code not in (401, 403):
+            return False
+        session = response.headers.get("mcp-session-id")
+        if session:
+            with contextlib.suppress(httpx.HTTPError):
+                await client.delete(url, headers={**(headers or {}), "Mcp-Session-Id": session})
+        return True
+
+
+def _first_cause(exc: BaseException) -> str:
+    """The error under an exception group, which is what a person can act on."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return f"{type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}"
 
 
 def _is_per_user_key(key: str) -> bool:
