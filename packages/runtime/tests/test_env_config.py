@@ -332,3 +332,26 @@ class TestWholeStringReferenceTypePreservation:
         strings = {"models.analyst": "opus"}  # as _resolve_env_vars would produce
         out = interpolate_value("${models.analyst}", strings, typed)
         assert out == "opus"
+
+
+class TestAReferenceFollowedByText:
+    """`${VAR:-default}/more` is a mixed string, not one whole reference: the text after the
+    reference is kept, whether the variable is set or not (#1224)."""
+
+    VALUE = "${SKB_URL:-http://skb:8765}/mcp/{run.context.kb}"
+
+    def test_unset_keeps_the_text_after_the_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("SKB_URL", raising=False)
+        out = interpolate_value(self.VALUE, {}, typed_properties={})
+        assert out == "http://skb:8765/mcp/{run.context.kb}"
+
+    def test_set_keeps_the_text_after_the_value(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("SKB_URL", "http://127.0.0.1:9000")
+        out = interpolate_value(self.VALUE, {}, typed_properties={})
+        assert out == "http://127.0.0.1:9000/mcp/{run.context.kb}"
+
+    def test_a_whole_reference_still_returns_the_typed_value(self) -> None:
+        assert (
+            interpolate_value("${port:-1}", {"port": "8080"}, typed_properties={"port": 8080})
+            == 8080
+        )

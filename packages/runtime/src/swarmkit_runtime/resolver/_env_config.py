@@ -131,7 +131,7 @@ def load_env_config(workspace_root: Path) -> dict[str, str]:
 
 #: A string that is EXACTLY one ``${name}`` or ``${name:-default}`` with no surrounding
 #: text. Captured name goes to group 1, default (if any) to group 2.
-_WHOLE_REF = re.compile(r"^\$\{([^}:]+)(?::-(.*))?\}$")
+_WHOLE_REF = re.compile(r"^\$\{([^}:]+)(?::-([^}]*))?\}$")
 
 
 def interpolate_value(  # noqa: PLR0911
