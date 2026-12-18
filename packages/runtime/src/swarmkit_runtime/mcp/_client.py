@@ -38,7 +38,6 @@ import httpx
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
-from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import CallToolResult
 from swarmkit_schema.models.workspace import McpServer
 
@@ -50,7 +49,11 @@ from swarmkit_runtime.mcp._run_context import (
     resolve_endpoint,
     validate_run_context,
 )
-from swarmkit_runtime.mcp._sdk_compat import tool_input_schema, tool_read_only_hint
+from swarmkit_runtime.mcp._sdk_compat import (
+    streamable_http,
+    tool_input_schema,
+    tool_read_only_hint,
+)
 
 PermissionTier = Literal["open", "cautious", "strict", "readonly"]
 
@@ -955,11 +958,7 @@ async def _open_http(
     if streamable is None:
         streamable = await _speaks_streamable_http(url, headers)
         _TRANSPORT_SEEN[url] = streamable
-    opener = (
-        streamablehttp_client(url, headers=headers)
-        if streamable
-        else sse_client(url=url, headers=headers)
-    )
+    opener = streamable_http(url, headers) if streamable else sse_client(url=url, headers=headers)
     name = (
         "streamable HTTP"
         if streamable
