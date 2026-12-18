@@ -148,7 +148,7 @@ server whose URL depends on the run. A new, narrow field:
 mcp_servers:
   - id: chat-files
     transport: http
-    url: http://skb:8765/mcp/{run.context.kb}
+    endpoint: http://skb:8765/mcp/{run.context.kb}
     credentials_ref: credentials:skb-dots
     run_context:
       kb: "^dots-[0-9a-f]{16}$"      # the only key it may read, and what its value must be
@@ -158,7 +158,7 @@ mcp_servers:
   validation error; a value that doesn't match its pattern means the server isn't connected for
   that run, and its tools fail with "this run has no chat files". No other part of the URL or
   headers can be templated.
-- **One connection per resolved URL,** opened on first use in the run, closed when the run ends.
+- **One connection per resolved URL,** opened when the run starts (so the model sees the tools' schemas), closed by the usual idle eviction rather than at run end: a chat's next turn reuses it. Under `swarmkit serve`, whose ordinary servers start once at boot, scoped servers are skipped at boot and connected per run.
 - **Audited:** the resolved URL is in the run's `mcp.connect` event.
 - **Who sets the value:** the run's caller. That's safe here because the URL only narrows what
   the credential already allows, and dots sets `context.kb` server-side. The design says so in the
@@ -187,7 +187,7 @@ Every other Dot can turn files on with `files: true` in `dots.config.ts`.
 | dots | `POST /api/files?dotId=` (pieces), `GET /api/files/limits`, `GET`/`DELETE /api/files/<base>/<path>` |
 | dots proxy | `context.kb` set server-side |
 | serve AG-UI | `image`/`document`/`audio`/`video` input parts read (section 4); `run.attachment` audit event |
-| workspace schema | `mcp_servers[].run_context` (key → pattern); `{run.context.<key>}` in `url` only |
+| workspace schema | `mcp_servers[].run_context` (key → pattern); `{run.context.<key>}` in `endpoint` only (the field is `endpoint`; `url` was a slip in the first draft) |
 | simple-kb | unchanged: 0.6.0's HTTP uploads, `create`-prefix token, `/mcp/{base}` |
 
 ## Slices
@@ -208,7 +208,7 @@ Every other Dot can turn files on with `files: true` in `dots.config.ts`.
   makes **no** outbound request (asserted); the audit event has the hash, not the bytes; a
   message with only text is unchanged.
 - **Slice 3:** schema accepts `run_context`, rejects an undeclared key and templating outside
-  `url`; a matching value connects to the resolved URL; a non-matching or missing value leaves the
+  `endpoint`; a matching value connects to the resolved URL; a non-matching or missing value leaves the
   server unconnected with the stated error; two runs with different values get two connections;
   the connection closes with the run.
 - **Slice 4:** unit tests for the base id (stable, not settable from the request) and the upload

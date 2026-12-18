@@ -26,7 +26,7 @@ import threading
 import time
 from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -45,6 +45,11 @@ from swarmkit_schema.models.workspace import McpServer
 from swarmkit_runtime._principal import current_principal
 from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.mcp._credentials import resolve_env, resolve_headers
+from swarmkit_runtime.mcp._run_context import (
+    RunContextError,
+    resolve_endpoint,
+    validate_run_context,
+)
 from swarmkit_runtime.mcp._sdk_compat import tool_input_schema, tool_read_only_hint
 
 PermissionTier = Literal["open", "cautious", "strict", "readonly"]
@@ -82,6 +87,9 @@ class MCPServerConfig:
     #: ``{tool_name: "read"|"write"}`` declared by the workspace. Authoritative over the server's
     #: own annotation, because it is the half the operator controls.
     effects: dict[str, str] = field(default_factory=dict)
+    #: ``{key: pattern}``: the run-context values ``endpoint`` reads as ``{run.context.<key>}``
+    #: (dots-files.md §5). Empty for an ordinary server, whose one session serves every run.
+    run_context: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -256,9 +264,31 @@ class MCPClientManager:
         known = required_server_ids & set(self._configs.keys())
         await self._start_servers(known)
 
+    async def start_scoped(self, server_ids: set[str]) -> None:
+        """Connect the run-scoped servers among *server_ids* for the calling run, so their tools'
+        schemas are known before the model is asked. Called at every run's start, including under
+        ``swarmkit serve``, whose ordinary servers were started once at boot."""
+        scoped = {s for s in server_ids if (c := self._configs.get(s)) and c.run_context}
+        await self._start_servers(scoped)
+
     async def _start_servers(self, server_ids: set[str]) -> None:
         """Start sessions and cache tool schemas for the given server IDs."""
         for server_id in sorted(server_ids):
+            config = self._configs.get(server_id)
+            if config is not None and config.run_context:
+                # Scoped to a run: at boot there's no run, and a run without the value simply
+                # can't use it (its tools say why). Neither is a broken server, so it stays
+                # configured for the runs that do carry the value.
+                try:
+                    await self.get_session(server_id)
+                    await self._cache_tool_schemas(server_id)
+                except RunContextError as exc:
+                    _logger.info("run-scoped MCP server %r not connected: %s", server_id, exc)
+                except Exception as exc:
+                    _logger.warning(
+                        "run-scoped MCP server %r failed to connect: %s", server_id, exc
+                    )
+                continue
             try:
                 await self.get_session(server_id)
                 await self._cache_tool_schemas(server_id)
@@ -302,18 +332,26 @@ class MCPClientManager:
         below, which is why this is a keying problem and not a resolution one.
         """
         config = self._configs.get(server_id)
+        # A run-scoped server has one session per endpoint it resolves to: two chats' runs must
+        # never share one, or the second would search the first's base. Raises when this run can't
+        # resolve it, which is the error its tool calls report.
+        base = server_id
+        scoped = getattr(config, "run_context", None) if config is not None else None
+        if config is not None and scoped:
+            endpoint = resolve_endpoint(server_id, config.endpoint, scoped)
+            base = f"{server_id}{_KEY_SEP}ctx:{endpoint}"
         ref = getattr(config, "credentials_ref", "") if config is not None else ""
         if not ref or self._credential_service is None:
-            return server_id
+            return base
         try:
             per_user = bool(self._credential_service.is_per_user(ref))
         except Exception:  # a service that cannot answer is treated as shared: see is_per_user
             per_user = False
         if not per_user:
-            return server_id
+            return base
         # NUL cannot appear in a server id (the schema's identifier pattern) or in an identity
         # string that survived auth, so it cannot be forged into a collision between two owners.
-        return f"{server_id}\x00{current_principal() or ''}"
+        return f"{base}\x00{current_principal() or ''}"
 
     async def _credential_changed(self, server_id: str) -> bool:
         """Would this server now present a different secret than its open session carries?"""
@@ -530,6 +568,10 @@ class MCPClientManager:
         await self._evict_idle()
         if _is_per_user_key(key):
             await self._enforce_ceiling(config)
+        if config.run_context:  # this run's endpoint, resolved above in the key
+            config = replace(
+                config, endpoint=resolve_endpoint(server_id, config.endpoint, config.run_context)
+            )
 
         session = await self._spawn_session(config)
         self._sessions[key] = session
@@ -1208,6 +1250,11 @@ def parse_mcp_servers(
                 k: ("read" if getattr(v, "value", v) == "read" else "write")
                 for k, v in (getattr(server, "effects", None) or {}).items()
             },
+            run_context=dict(getattr(server, "run_context", None) or {}),
+        )
+        cfg = configs[server.id]
+        validate_run_context(
+            cfg.server_id, cfg.transport, cfg.endpoint, cfg.run_context, cfg.headers
         )
     return configs
 

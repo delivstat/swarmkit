@@ -1,0 +1,14 @@
+# A server scoped to the run's chat: each run connects to its own base's MCP endpoint, and only
+# when its `context.kb` matches the pattern (design/details/dots-files.md §5, #1209).
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: chat-files
+  name: Chat Files
+mcp_servers:
+  - id: chat-files
+    transport: http
+    endpoint: http://skb:8765/mcp/{run.context.kb}
+    credentials_ref: env:SKB_TOKEN
+    run_context:
+      kb: "^dots-[0-9a-f]{16}$"

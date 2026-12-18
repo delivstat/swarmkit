@@ -10,7 +10,7 @@ from __future__ import annotations
 from enum import Enum, StrEnum
 from typing import Any, Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, RootModel
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, RootModel, constr
 
 
 class Authoring(BaseModel):
@@ -396,6 +396,10 @@ class McpServer(BaseModel):
     headers: dict[str, str] | None = Field(
         None,
         description="Extra HTTP headers for transport=http. Values support ${VAR} and {credential.<ref>}. For a server whose scheme is not bearer — an API key in a custom header, say — set it here instead of `credentials_ref`. An explicit Authorization header wins over the one derived from `credentials_ref`.",
+    )
+    run_context: dict[constr(pattern=r"^[a-z][a-z0-9_]*$"), str] | None = Field(
+        None,
+        description="Values a run may put in this server's `endpoint`, as `{run.context.<key>}` (design/details/dots-files.md §5). Key: the run-context key; value: a regular expression the run's value must match in full. A run's context comes from its caller: an AG-UI run's `context` entries, or `context.<key>` labels. The value only narrows what the server's credential already allows, so use it to scope a server to one tenant's data (`http://kb:8765/mcp/{run.context.kb}` with `kb: \"^dots-[0-9a-f]{16}$\"`), never to widen access. A run without a matching value doesn't connect to the server, and its tools say why. transport=http only; `{run.context.…}` is read in `endpoint` and nowhere else.",
     )
     sandboxed: bool | None = Field(
         None, description="True forces Docker-or-equivalent isolation (design §8.8)."

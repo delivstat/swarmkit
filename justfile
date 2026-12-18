@@ -186,6 +186,10 @@ demo-mcp-http-transports:
 demo-result-cache-scope:
     uv run python packages/runtime/demos/result_cache_scope.py
 
+# Each chat's agent reaches only its own knowledge base: run-scoped MCP servers (#1209).
+demo-run-scoped-mcp:
+    uv run python packages/runtime/demos/run_scoped_mcp.py
+
 # A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
 demo-ag-ui-desktop-stream:
     uv run python packages/runtime/demos/ag_ui_desktop_stream.py
