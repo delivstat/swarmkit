@@ -1,9 +1,9 @@
 "use client";
 
 import { HttpAgent } from "@ag-ui/client";
-import { CopilotKit } from "@copilotkit/react-core";
-import { CopilotChat } from "@copilotkit/react-ui";
-import "@copilotkit/react-ui/styles.css";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+import { Greeting } from "@/components/chat/greeting";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -67,22 +67,28 @@ export function AuthorChat({ existingIds }: { existingIds: string[] }): React.Re
 	}, [router]);
 
 	return (
-		<CopilotKit selfManagedAgents={{ default: agent }} showDevConsole={false}>
-			<div className="flex min-h-0 flex-1 flex-col">
+		<CopilotKitProvider
+			selfManagedAgents={{ default: agent }}
+			showDevConsole={false}
+			enableInspector={false}
+		>
+			{/* CopilotKit v2 themes from a `.dark` ancestor; dots marks its theme with data-theme. */}
+			<div className="dark flex min-h-0 flex-1 flex-col">
 				{status ? (
 					<div className="border-b border-border bg-muted/40 px-6 py-2 text-sm text-muted-foreground">
 						{status}
 					</div>
 				) : null}
 				<CopilotChat
-					instructions="You are the Dot Author."
-					labels={{
-						title: "Describe your Dot",
-						initial:
-							"What should the new coworker do? Tell me the goal, what you'll send it, and what you want back.",
+					agentId="default"
+					labels={{ chatInputPlaceholder: "Describe your Dot…" }}
+					welcomeScreen={{
+						welcomeMessage: () => (
+							<Greeting text="What should the new coworker do? Tell me the goal, what you'll send it, and what you want back." />
+						),
 					}}
 				/>
 			</div>
-		</CopilotKit>
+		</CopilotKitProvider>
 	);
 }
