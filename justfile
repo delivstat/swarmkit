@@ -178,6 +178,10 @@ demo-ag-ui-interrupt-resume:
 demo-ag-ui-files:
     uv run python packages/runtime/demos/ag_ui_files.py
 
+# `transport: http` reaches a streamable-HTTP server and an SSE one (#1212).
+demo-mcp-http-transports:
+    uv run python packages/runtime/demos/mcp_http_transports.py
+
 # A desktop run's tool calls and screenshots on the AG-UI stream; attach replays them (needs docker).
 demo-ag-ui-desktop-stream:
     uv run python packages/runtime/demos/ag_ui_desktop_stream.py

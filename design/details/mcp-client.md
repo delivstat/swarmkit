@@ -114,9 +114,13 @@ class MCPClientManager:
 ```
 
 Sessions are started via `stdio_client(StdioServerParameters(...))` for
-stdio entries and `sse_client(...)` for `http` entries (the SDK still
-implements MCP-over-HTTP framing as SSE — that is an SDK-internal detail
-and not surfaced as a separate transport at the workspace level).
+stdio entries. An `http` entry covers both HTTP transports, following the
+spec's backwards-compatibility rule (since 1.283.1, #1212): the client POSTs
+an `initialize`; a server that accepts it gets **streamable HTTP**
+(`streamablehttp_client`, the transport since MCP 2025-03-26), and one that
+answers 4xx gets the older HTTP+SSE transport (`sse_client`). The answer is
+remembered per URL. Until 1.283.1 an `http` entry spoke only SSE, so a
+streamable-only server (simple-kb, Linear, Google's) refused it with 405.
 
 `start_all` is the entry-point the CLI uses before invoking the topology
 graph: the MCP SDK's anyio task groups must be entered and exited from
