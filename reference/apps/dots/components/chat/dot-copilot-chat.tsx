@@ -1,9 +1,8 @@
 "use client";
 
 import { type BaseEvent, HttpAgent } from "@ag-ui/client";
-import { CopilotKit } from "@copilotkit/react-core";
-import { CopilotChat } from "@copilotkit/react-ui";
-import "@copilotkit/react-ui/styles.css";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
 import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -13,6 +12,7 @@ import {
 	DesktopPanel,
 	type PanelApproval,
 } from "./desktop-panel";
+import { Greeting } from "./greeting";
 
 // Wrap each Dot in a CopilotKit provider whose "self-managed agent" is an AG-UI HttpAgent
 // pointed at this app's /api/ag-ui proxy (which forwards to swarmkit serve's /api/ag-ui/run).
@@ -75,6 +75,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	);
 	const [approvals, setApprovals] = useState<PanelApproval[]>([]);
 	const [notice, setNotice] = useState<string>();
+	const [hasMessages, setHasMessages] = useState(false);
 	const onEvent = useRef<(e: BaseEvent) => void>(() => {});
 	onEvent.current = (event: BaseEvent) => {
 		dispatch(event);
@@ -111,7 +112,10 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 			url: `/api/ag-ui?dotId=${encodeURIComponent(dot.id)}`,
 			threadId: `${dot.id}:default`,
 		});
-		a.subscribe({ onEvent: ({ event }) => onEvent.current(event) });
+		a.subscribe({
+			onEvent: ({ event }) => onEvent.current(event),
+			onMessagesChanged: ({ messages }) => setHasMessages(messages.length > 0),
+		});
 		return a;
 	}, [dot.id]);
 
@@ -154,12 +158,26 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	const showPanel = feed.desktops.length > 0 || desktopApprovals.length > 0;
 
 	return (
-		<CopilotKit key={dot.id} selfManagedAgents={{ default: agent }} showDevConsole={false}>
+		<CopilotKitProvider
+			key={dot.id}
+			selfManagedAgents={{ default: agent }}
+			showDevConsole={false}
+			enableInspector={false}
+		>
 			<div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+				{/* CopilotKit v2 themes from a `.dark` ancestor; dots marks its theme with data-theme. */}
+				<div className="dark flex min-h-0 min-w-0 flex-1 flex-col">
+					{/* v2 hides its welcome screen whenever a threadId is given, and without one it
+					    replaces the agent's thread with a random id, which reattaching relies on. */}
+					{hasMessages ? null : (
+						<div className="pt-10">
+							<Greeting text={dot.greeting} />
+						</div>
+					)}
 					<CopilotChat
-						instructions={dot.role}
-						labels={{ title: dot.name, initial: dot.greeting }}
+						agentId="default"
+						threadId={`${dot.id}:default`}
+						labels={{ chatInputPlaceholder: `Message ${dot.name}…` }}
 					/>
 					{otherApprovals.length > 0 ? (
 						<div className="border-t border-border p-3">
@@ -178,6 +196,6 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 					/>
 				) : null}
 			</div>
-		</CopilotKit>
+		</CopilotKitProvider>
 	);
 }

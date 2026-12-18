@@ -193,6 +193,11 @@ Every other Dot can turn files on with `files: true` in `dots.config.ts`.
 ## Slices
 
 1. **dots on CopilotKit v2,** no new feature. Gate: the operator browser flow passes unchanged.
+   *Done.* Two v2 behaviours to know: its styles theme from a `.dark` ancestor (dots marks its
+   theme with `data-theme`, so each chat's wrapper carries `dark`), and it hides its welcome
+   screen whenever a `threadId` is given, while omitting one replaces the agent's thread with a
+   random id. dots keeps `threadId` (reattaching relies on it) and shows the greeting itself
+   until the chat has messages.
 2. **serve reads AG-UI file parts** (section 4). Any AG-UI client benefits; tested with a raw
    `RunAgentInput`.
 3. **Run-scoped MCP servers** (section 5): schema, validation, gateway, audit, docs.

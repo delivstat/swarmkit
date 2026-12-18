@@ -1,9 +1,9 @@
 "use client";
 
 import { HttpAgent } from "@ag-ui/client";
-import { CopilotKit } from "@copilotkit/react-core";
-import { CopilotChat } from "@copilotkit/react-ui";
-import "@copilotkit/react-ui/styles.css";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+import { Greeting } from "@/components/chat/greeting";
 import { useEffect, useMemo, useState } from "react";
 
 import type { Dot } from "@/lib/dots.config";
@@ -163,21 +163,23 @@ export function SpaceView({
 							<span className="text-xs text-muted-foreground">— {activeDot.role}</span>
 						) : null}
 					</div>
-					<div className="flex min-h-0 flex-1 flex-col">
+					{/* CopilotKit v2 themes from a `.dark` ancestor; dots marks its theme with data-theme. */}
+					<div className="dark flex min-h-0 flex-1 flex-col">
 						{agent && activeDot ? (
-							<CopilotKit
+							<CopilotKitProvider
 								key={`${space.id}:${activeDot.id}`}
 								selfManagedAgents={{ default: agent }}
 								showDevConsole={false}
+								enableInspector={false}
 							>
 								<CopilotChat
-									instructions={`${activeDot.role}. You are chatting inside the "${space.name}" Space; artifacts and prior turns from any Dot in this Space share one correlation_id.`}
-									labels={{
-										title: activeDot.name,
-										initial: activeDot.greeting,
+									agentId="default"
+									labels={{ chatInputPlaceholder: `Message ${activeDot.name}…` }}
+									welcomeScreen={{
+										welcomeMessage: () => <Greeting text={activeDot.greeting} />,
 									}}
 								/>
-							</CopilotKit>
+							</CopilotKitProvider>
 						) : (
 							<div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
 								No Dots configured.

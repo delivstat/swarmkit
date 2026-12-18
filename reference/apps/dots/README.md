@@ -95,7 +95,6 @@ mocks/
 
 ## Not yet shipped
 
-- `<CopilotChat>` from `@copilotkit/react-ui`. Phase 3b after the agent-adapter spike.
 - Generative-UI renderers. Phase 3b, via the fenced-JSON stopgap called out in the design.
 - Live wire to `swarmkit serve`. Phase 3b.
 - Second Dot + provider Dot (GitHub). Phase 4.
