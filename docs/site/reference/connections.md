@@ -154,8 +154,8 @@ the same way a `strict` call asks for approval (`design/details/connect-in-chat.
    credential, its owner, the server's endpoint and the credential's `label`) and audits
    `credential.connect_requested`.
 2. It waits inline for `approvals.inline_wait_seconds` (60 s by default). If a token appears in that
-   time — the person signed in through the chat's card or the Connections page — the call goes on
-   at once.
+   time — the person signed in on the Connections page — the call goes on at once. A run started
+   from a chat skips this wait and parks straight away, so the chat shows its card at once.
 3. Otherwise the run **parks**, like a `strict` call (`credential.connect_parked`). Over AG-UI the
    run ends with an interrupt of `reason: "connect"`; its metadata names the credential, label and
    endpoint (what `POST /api/oauth/login` takes) and never a token or the call's arguments.

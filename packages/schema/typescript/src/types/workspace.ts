@@ -87,8 +87,9 @@ export type APIVersion = "swarmkit/v1";
 export interface Approvals {
     /**
      * How long the call waits in place for an answer before the run parks (or, where it can't
-     * park, is denied). 60 suits someone watching the run; 0 parks at once, which suits
-     * unattended runs.
+     * park, is denied). 60 suits someone answering on the Gates page or in the CLI; 0 parks at
+     * once, which suits unattended runs. A run started from an AG-UI chat parks at once
+     * whenever it can park, since its answer comes from the chat's card.
      */
     inline_wait_seconds?: number;
     /**

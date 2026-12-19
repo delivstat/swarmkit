@@ -29,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from swarmkit_runtime.mcp._approvals import CHAT_LABEL
 from swarmkit_runtime.review import FileReviewQueue
 
 from ._ag_ui_interrupts import ResumeEntry, ResumeRefused, pending_interrupts, plan_answers
@@ -285,7 +286,7 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         # design/details/spaces-pattern.md.
         caller_corr = context_value(body.context, "correlation_id")
         correlation_id = caller_corr or thread_id
-        labels = {"ag_ui.thread_id": thread_id, **run_context_labels(body.context)}
+        labels = {CHAT_LABEL: thread_id, **run_context_labels(body.context)}
         if caller_corr:
             labels["ag_ui.correlation_source"] = "context"
         try:
