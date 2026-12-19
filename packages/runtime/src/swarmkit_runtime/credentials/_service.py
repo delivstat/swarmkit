@@ -125,6 +125,10 @@ class CredentialService:
             self._store = TokenStore(self._workspace)
         return self._store
 
+    def declared(self) -> list[str]:
+        """The names of the credentials the workspace declares."""
+        return sorted(self._credentials)
+
     def entry(self, name: str) -> dict[str, Any]:
         entry = self._credentials.get(name)
         if not isinstance(entry, dict):

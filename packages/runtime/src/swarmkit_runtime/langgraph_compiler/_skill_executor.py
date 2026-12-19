@@ -22,12 +22,14 @@ from swarmkit_runtime.credentials._service import has_token
 from swarmkit_runtime.desktops._audit import record_desktop_action
 from swarmkit_runtime.governance import GovernanceProvider
 from swarmkit_runtime.mcp._approvals import (
+    AddRequest,
     ConnectRequest,
     InboxToolApprovals,
     ToolCallRequest,
+    ask_to_add,
     ask_to_connect,
 )
-from swarmkit_runtime.mcp._client import MCPClientManager
+from swarmkit_runtime.mcp._client import CONNECTIONS_ADD, MCPClientManager
 from swarmkit_runtime.mcp._governed import check_mcp_permission
 from swarmkit_runtime.model_providers import (
     CompletionRequest,
@@ -341,6 +343,23 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
     # The skill's pinned arguments win over the model's (desktop-stacks.md §2), and everything
     # downstream (policy, approval, audit, the call) sees the merged set.
     arguments = with_pinned(arguments, pinned_arguments(impl))
+    # Asking to add a provider never reaches the server: a person approves it on a card, which is
+    # the gate, so it comes before the tier check (the connections server is `readonly`).
+    is_connections = getattr(mcp_manager, "is_connections_server", None)
+    if (
+        tool_name == CONNECTIONS_ADD
+        and callable(is_connections)
+        and is_connections(server_id) is True
+    ):
+        assert mcp_manager is not None
+        return await _ask_to_add_provider(
+            mcp_manager,
+            governance,
+            skill_id=skill.id,
+            agent_id=agent_id,
+            server_id=server_id,
+            arguments=arguments,
+        )
     # An account nobody has connected is asked for first: until then the server's tools are
     # unknown, and the permission check below would judge them blind (connect-in-chat.md §1).
     probe = getattr(mcp_manager, "missing_connection", None)
@@ -671,6 +690,67 @@ async def _ask_to_connect(
     return await ask_to_connect(
         None, governance, request, connected_now=connected_now, unavailable=str(missing)
     )
+
+
+async def _ask_to_add_provider(
+    mcp_manager: MCPClientManager,
+    governance: GovernanceProvider | None,
+    *,
+    skill_id: str,
+    agent_id: str,
+    server_id: str,
+    arguments: dict[str, Any],
+) -> str:
+    """An agent asks to add a provider (connect-in-chat.md §4). Only a bundle the workspace lists
+    in `connections.addable` and the catalogue holds can be asked for; what the card shows comes
+    from the catalogue. Returns what the agent reads."""
+    bundle_id = str(arguments.get("bundle") or arguments.get("input") or "").strip()
+    refused = f"[skill:{skill_id}{DENIED_MARK}"
+    if bundle_id not in mcp_manager.addable:
+        offered = ", ".join(mcp_manager.addable) or "none"
+        return f"{refused}{bundle_id!r} can't be added here; this workspace offers: {offered}."
+    from swarmkit_runtime.skills._registry import (  # noqa: PLC0415
+        SkillRegistryError,
+        load_catalogue,
+    )
+
+    try:
+        bundle = load_catalogue().bundles.get(bundle_id)
+    except (SkillRegistryError, OSError) as exc:
+        return f"{refused}the skill catalogue didn't load, so {bundle_id!r} can't be added: {exc}"
+    if bundle is None or not bundle.server:
+        return f"{refused}{bundle_id!r} isn't in the skill catalogue."
+    server = bundle.server
+    block = bundle.raw.get("credential") if isinstance(bundle.raw.get("credential"), dict) else {}
+    added_server = str(server.get("id") or "")
+
+    def added_now() -> bool:
+        return added_server in getattr(mcp_manager, "_configs", {})
+
+    request = AddRequest(
+        call=ToolCallRequest(
+            agent_id=agent_id,
+            server_id=server_id,
+            tool_name=CONNECTIONS_ADD,
+            provider="mcp",
+            skill_id=skill_id,
+            arguments=arguments,
+        ),
+        bundle=bundle_id,
+        label=str((block or {}).get("label") or bundle.name),
+        server_id=added_server,
+        endpoint=str(server.get("endpoint") or " ".join(map(str, server.get("command") or []))),
+        permission=str(server.get("permission") or ""),
+        skills=bundle.skill_ids,
+    )
+    added, reason = await ask_to_add(
+        None,
+        governance,
+        request,
+        added_now=added_now,
+        unavailable="adding a provider needs a chat or the review inbox to approve it",
+    )
+    return reason if added else f"{refused}{reason}"
 
 
 async def _connect_then_learn(

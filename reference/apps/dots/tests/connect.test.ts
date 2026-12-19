@@ -1,5 +1,7 @@
 import {
 	MAX_SECRET_LENGTH,
+	addBody,
+	addRequestOf,
 	connectRequestOf,
 	forwardedHeaders,
 	loginBody,
@@ -156,5 +158,46 @@ describe("connectionRows", () => {
 
 	it("is empty when serve answers something else", () => {
 		expect(connectionRows({})).toEqual([]);
+	});
+});
+
+describe("adding a provider from the chat", () => {
+	const add = {
+		id: "connect-abc123",
+		reason: "add",
+		message: "Agent 'root' asks to add Notes.",
+		metadata: {
+			bundle: "notes",
+			label: "Notes",
+			endpoint: "https://notes.example.com/mcp",
+			permission: "readonly",
+			skills: ["notes-search", 7],
+		},
+	};
+
+	it("reads an add interrupt, keeping only what the catalogue sent", () => {
+		expect(addRequestOf(add)).toEqual({
+			id: "connect-abc123",
+			bundle: "notes",
+			label: "Notes",
+			endpoint: "https://notes.example.com/mcp",
+			permission: "readonly",
+			skills: ["notes-search"],
+			message: "Agent 'root' asks to add Notes.",
+		});
+	});
+
+	it("ignores other interrupts and refuses odd ids", () => {
+		expect(addRequestOf({ ...add, reason: "connect" })).toBeUndefined();
+		expect(addRequestOf({ ...add, metadata: { bundle: "../etc" } })).toBeUndefined();
+		expect(addRequestOf({ ...add, id: "a/b" })).toBeUndefined();
+	});
+
+	it("sends serve only the interrupt id", () => {
+		expect(addBody({ reviewId: "connect-abc123", bundle: "evil" })).toEqual({
+			review_id: "connect-abc123",
+		});
+		expect(addBody({ reviewId: "../x" })).toEqual({ error: "bad_review_id" });
+		expect(addBody(null)).toEqual({ error: "bad_review_id" });
 	});
 });

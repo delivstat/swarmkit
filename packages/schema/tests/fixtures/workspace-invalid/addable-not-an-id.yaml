@@ -1,0 +1,8 @@
+# connections.addable takes catalogue bundle ids, not server addresses.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: addable-not-an-id
+  name: An address where a bundle id belongs
+connections:
+  addable: ["https://mcp.example.com/mcp"]

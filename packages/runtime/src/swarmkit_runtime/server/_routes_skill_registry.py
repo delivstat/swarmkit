@@ -5,6 +5,7 @@ decision is in ``swarmkit_runtime.skills._registry``. Writes are ``/api/*`` and 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -66,6 +67,96 @@ def _register_skill_registry_routes(app: FastAPI) -> None:  # noqa: PLR0915
                 }
                 for s in skills
             ],
+        }
+
+    @app.post("/api/connect/add")
+    async def connect_add(request: Request) -> dict[str, Any]:
+        """Add the provider a chat's "add a provider" card asks for (connect-in-chat.md §4).
+
+        `serve:admin`, as any `/api/` write: adding a server is for people (invariant 6). The
+        bundle comes from the pending item, never the request, and must still be one the workspace
+        offers. Writes the bundle as `swarmkit skill add` does (skills, server, credential), grants
+        its server to the agent that asked, and reloads; the chat then answers the card `added`
+        and the run goes on with the bundle's skills.
+        """
+        from swarmkit_runtime.governance import AuditEvent  # noqa: PLC0415
+        from swarmkit_runtime.mcp._approvals import is_add_item  # noqa: PLC0415
+        from swarmkit_runtime.review import FileReviewQueue  # noqa: PLC0415
+        from swarmkit_runtime.skills._registry import (  # noqa: PLC0415
+            SkillRegistryError,
+            apply_add,
+            grant_server_yaml,
+            plan_add,
+        )
+
+        from ._services import ArtifactService  # noqa: PLC0415
+
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        review_id = body.get("review_id") if isinstance(body, dict) else None
+        if not isinstance(review_id, str) or not review_id:
+            raise HTTPException(422, 'send {"review_id": "…"}, the add card\'s interrupt id')
+        workspace = request.app.state.workspace_path
+        item = FileReviewQueue(workspace).get(review_id)
+        if item is None or not is_add_item(item):
+            raise HTTPException(404, f"no add request {review_id!r}")
+        if item.status != "pending":
+            raise HTTPException(409, f"{review_id} was already answered ({item.status})")
+        bundle = str(item.output.get("bundle") or "")
+        server_id = str(item.output.get("adds_server") or "")
+        runtime = getattr(request.app.state, "runtime", None)
+        manager = getattr(runtime, "_mcp_manager", None)
+        if bundle not in getattr(manager, "addable", ()):
+            raise HTTPException(403, f"{bundle!r} isn't in this workspace's connections.addable")
+        artifacts = ArtifactService(workspace)
+        topology_file = artifacts.find_file("topology", item.topology_id)
+        if topology_file is None:
+            raise HTTPException(409, f"the topology {item.topology_id!r} that asked is gone")
+        try:
+            granted = grant_server_yaml(topology_file.read_text(), item.agent_id, server_id)
+            applied = apply_add(workspace, plan_add(workspace, bundle))
+        except SkillRegistryError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        new_rt = None
+        if granted is not None:
+            # Validates the workspace with both changes in place, and rebuilds the runtime once.
+            result, new_rt = artifacts.put_yaml(
+                "topology", item.topology_id, granted, dry_run=False, parse_check=True
+            )
+            if not result.get("valid", True):
+                raise HTTPException(
+                    422, f"granting {server_id} to {item.agent_id!r} broke the topology: {result}"
+                )
+        if new_rt is not None:
+            from ._helpers import swap_runtime  # noqa: PLC0415
+
+            await swap_runtime(request.app, new_rt)
+        else:
+            await _reload(request)
+        governance = getattr(getattr(request.app.state, "runtime", None), "governance", None)
+        identity = getattr(request.state, "identity", None)
+        if governance is not None:
+            await governance.record_event(
+                AuditEvent(
+                    event_type="connections.added",
+                    agent_id=item.agent_id,
+                    timestamp=datetime.now(tz=UTC),
+                    payload={
+                        "bundle": bundle,
+                        "server": server_id,
+                        "topology": item.topology_id,
+                        "review_id": review_id,
+                        "by": str(getattr(identity, "client_id", "") or ""),
+                    },
+                )
+            )
+        return {
+            "bundle": bundle,
+            "server": server_id,
+            "granted_to": item.agent_id,
+            "applied": applied,
         }
 
     @app.post("/api/skills/add")

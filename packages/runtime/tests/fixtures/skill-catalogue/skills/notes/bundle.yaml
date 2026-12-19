@@ -1,0 +1,22 @@
+apiVersion: swarmkit/v1
+kind: SkillBundle
+metadata:
+  id: notes
+  name: Notes
+  description: A test provider a chat may add (connect-in-chat.md §4).
+server:
+  id: notes
+  transport: http
+  endpoint: https://notes.example.com/mcp
+  credentials_ref: notes
+  permission: readonly
+skills:
+  - notes-search
+credential:
+  source: oauth
+  identity: per-user
+  label: Notes
+  category: [docs]
+  config:
+    endpoint: https://notes.example.com/mcp
+requires_runtime: '>=1.0.0'

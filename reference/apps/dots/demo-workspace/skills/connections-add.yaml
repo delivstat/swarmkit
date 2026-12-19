@@ -1,0 +1,23 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: connections-add
+  name: Connections add
+  description: >-
+    Ask to add a provider that connections-list offered as `addable` (by its `bundle` id), when the
+    person wants one this workspace doesn't have yet. A person approves it on a card in the chat;
+    once they have, its skills are yours and you call one as usual, which may then ask them to sign
+    in. If they don't, say so and go on without it. Offers nothing the workspace doesn't list.
+category: capability
+implementation:
+  type: mcp_tool
+  # The same server as connections-list. The runtime turns this call into an "add a provider"
+  # card and never sends it to the server (design/details/connect-in-chat.md §4).
+  server: connections
+  tool: connections_add
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0

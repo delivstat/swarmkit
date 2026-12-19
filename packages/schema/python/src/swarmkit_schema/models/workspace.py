@@ -189,6 +189,10 @@ class Approvals(BaseModel):
     )
 
 
+class Identifier(RootModel[str]):
+    root: str = Field(..., pattern="^[a-z][a-z0-9-]*$")
+
+
 class Metadata(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1754,6 +1758,21 @@ class KnowledgeBases(BaseModel):
     bases: list[KnowledgeBase] | None = Field(None, title="Bases")
 
 
+class Connections(BaseModel):
+    """
+    Which accounts a chat may add, beyond those `credentials` declares (design/details/connect-in-chat.md §4). Nothing is offered unless listed here.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    addable: list[Identifier] | None = Field(
+        None,
+        description="Skill-catalogue bundle ids a person may add from the chat. `connections-list` offers the ones not yet in the workspace, in the category asked for; adding one needs a person with `serve:admin` to approve it, and grants the bundle to the agent that asked.",
+    )
+
+
 class Desktops(BaseModel):
     """
     Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.
@@ -2014,6 +2033,10 @@ class SwarmKitWorkspace(BaseModel):
     model_providers: list[ModelProviderRegistration] | None = None
     credentials: dict[str, CredentialRef] | None = None
     mcp_servers: list[McpServer] | None = None
+    connections: Connections | None = Field(
+        None,
+        description="Which accounts a chat may add, beyond those `credentials` declares (design/details/connect-in-chat.md §4). Nothing is offered unless listed here.",
+    )
     command_packs: list[CommandPack] | None = Field(
         None,
         description="Local command packs — the sibling of `mcp_servers` for capabilities that already exist as binaries and would otherwise need a wrapper server written for them.",

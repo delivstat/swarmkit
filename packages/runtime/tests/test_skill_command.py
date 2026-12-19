@@ -62,7 +62,7 @@ def ws(tmp_path: Path, catalogue: Path) -> Path:
 
 def test_catalogue_from_a_directory_indexes_bundles_and_skills(catalogue: Path) -> None:
     cat = load_catalogue()
-    assert set(cat.bundles) == {"git", "future"}
+    assert set(cat.bundles) == {"git", "future", "notes"}
     assert cat.bundles["git"].skill_ids == ("git-log", "git-diff")
     assert cat.skills["git-log"].server_id == "git"
     assert cat.bundles["git"].verification["state"] == "verified"
@@ -119,7 +119,7 @@ def test_plan_add_a_skill_yields_the_file_and_its_server(ws: Path) -> None:
 
 def test_apply_add_writes_the_file_and_upserts_the_server_keeping_comments(ws: Path) -> None:
     result = apply_add(ws, plan_add(ws, "git-log"))
-    assert result == {"skill_files": ["skills/git-log.yaml"], "server": True}
+    assert result == {"skill_files": ["skills/git-log.yaml"], "server": True, "credential": False}
     text = (ws / "workspace.yaml").read_text()
     assert "# keep this comment" in text and "# the one server" in text
     assert "id: git" in text and "mcp-server-git" in text
@@ -128,7 +128,7 @@ def test_apply_add_writes_the_file_and_upserts_the_server_keeping_comments(ws: P
     # idempotent: nothing to write the second time
     plan = plan_add(ws, "git-log")
     assert plan.server_state == "same"
-    assert apply_add(ws, plan) == {"skill_files": [], "server": False}
+    assert apply_add(ws, plan) == {"skill_files": [], "server": False, "credential": False}
     # and the workspace resolves with the new skill
     assert {s.id for s in workspace_skills(ws)} == {"git-log"}
 
@@ -333,7 +333,11 @@ def test_http_routes_are_thin_over_the_service(tmp_path: Path, catalogue: Path) 
         assert dry["server_fragment"].startswith("mcp_servers:\n- id: git")
         assert not (ws / "skills" / "git-log.yaml").exists()
         done = client.post("/api/skills/add", json={"ref": "git-log"}).json()
-        assert done["applied"] == {"skill_files": ["skills/git-log.yaml"], "server": True}
+        assert done["applied"] == {
+            "skill_files": ["skills/git-log.yaml"],
+            "server": True,
+            "credential": False,
+        }
         # the running workspace picked it up without a restart
         assert client.get("/api/skill-catalogue").json()["skills"][1]["installed"] is True
         assert "git-log" in {s["id"] for s in client.get("/skills").json()}

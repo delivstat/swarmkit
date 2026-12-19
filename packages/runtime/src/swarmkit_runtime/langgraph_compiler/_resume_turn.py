@@ -23,9 +23,11 @@ from pathlib import Path
 from typing import Any
 
 from swarmkit_runtime.mcp._approvals import (
+    add_answer_text,
     answer_status,
     answer_text,
     connect_answer_text,
+    is_add_item,
     is_connect_item,
     resumed_answer,
 )
@@ -99,7 +101,11 @@ async def resume_parked_turn(
         _granted, text = answer_text(item)
         output = item.output if item is not None else {}
         connect = item is not None and is_connect_item(item)
-        if connect:
+        if connect and item is not None and is_add_item(item):
+            _added, text = add_answer_text(
+                item, str(output.get("label") or ""), tuple(output.get("skills") or ())
+            )
+        elif connect:
             # Declined to connect an account: not a rejected action, so no desktop rule applies.
             _connected, text = connect_answer_text(item, str(output.get("label") or ""))
         elif output.get("provider") == "mcp":
