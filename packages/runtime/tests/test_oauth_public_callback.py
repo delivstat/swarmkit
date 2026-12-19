@@ -7,6 +7,7 @@ popup's "done" message goes to the page that started the login, not to `"*"`.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -24,13 +25,20 @@ from test_oauth_routes import ENDPOINT, provider
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
-@pytest.fixture(autouse=True)
-def _stub_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Serve's OAuth client reaches the fake provider. It replaces `httpx.AsyncClient` for every
+    importer, so a test that loads a workspace (which imports model SDKs) does that without it."""
+
     def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
         kwargs["transport"] = httpx.MockTransport(provider)
         return _REAL_ASYNC_CLIENT(*args, **kwargs)
 
     monkeypatch.setattr("swarmkit_runtime.server._routes_oauth.httpx.AsyncClient", factory)
+
+
+@pytest.fixture(autouse=True)
+def _stub_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_stub(monkeypatch)
 
 
 def _client(
@@ -147,3 +155,29 @@ def test_a_refusal_tells_the_opener_and_an_unknown_callback_tells_nobody(
 
     stray = client.get("/auth/mcp/callback", params={"error": "access_denied"})
     assert "postMessage" not in stray.text and "access_denied" in stray.text
+
+
+def test_trusted_proxies_set_in_workspace_yaml_are_believed(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    # #1236: the setting comes from workspace.yaml, where each entry parses as a generated
+    # RootModel. Building ServerCfg by hand (as the tests above do) never saw that.
+    from swarmkit_runtime._workspace_runtime import WorkspaceRuntime  # noqa: PLC0415
+    from swarmkit_runtime.server._config import _parse_server_config  # noqa: PLC0415
+
+    example = Path(__file__).resolve().parents[3] / "examples" / "hello-swarm" / "workspace"
+    ws = tmp_path / "workspace"
+    shutil.copytree(example, ws, ignore=shutil.ignore_patterns(".swarmkit"))
+    manifest = ws / "workspace.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + "\nserver:\n  trusted_proxies: [10.0.0.0/8, '::1']\n",
+        encoding="utf-8",
+    )
+    monkeypatch.undo()
+    cfg = _parse_server_config(WorkspaceRuntime.from_workspace_path(ws).workspace)
+    assert cfg.trusted_proxies == ("10.0.0.0/8", "::1")
+    _install_stub(monkeypatch)
+
+    client = _client(tmp_path / "tokens", monkeypatch, cfg)
+    assert _redirect_uri(client, FORWARDED) == "https://dots.example.com/auth/mcp/callback"
