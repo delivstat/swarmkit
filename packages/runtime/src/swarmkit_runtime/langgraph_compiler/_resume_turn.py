@@ -22,14 +22,20 @@ import re
 from pathlib import Path
 from typing import Any
 
-from swarmkit_runtime.mcp._approvals import answer_status, answer_text, resumed_answer
+from swarmkit_runtime.mcp._approvals import (
+    answer_status,
+    answer_text,
+    connect_answer_text,
+    is_connect_item,
+    resumed_answer,
+)
 from swarmkit_runtime.mcp._governed import desktop_on_reject
 from swarmkit_runtime.model_providers import CompletionResponse, Usage
 from swarmkit_runtime.review import FileReviewQueue
 
 from . import _parked
 from ._helpers import ToolCallResult, _make_result, _progress
-from ._parked import ParkedTurn, ToolApprovalDeferredError, TurnParked
+from ._parked import ParkedTurn, ToolApprovalDeferredError, TurnParked, waiting_for
 from ._skill_executor import DENIED_MARK
 
 _log = logging.getLogger(__name__)
@@ -59,7 +65,7 @@ async def resume_parked_turn(
     tool = turn.parked.tool_name or ""
     item = FileReviewQueue(workspace_root).get(turn.review_id)
     if item is not None and item.status == "pending":
-        _progress(f"[{agent_id}] {tool} still awaits approval ({turn.review_id})")
+        _progress(f"[{agent_id}] still waiting for {waiting_for(tool, turn.review_id)}")
         raise ToolApprovalDeferredError(agent_id, tool, turn.review_id)
     if item is None:
         _log.warning(
@@ -92,7 +98,11 @@ async def resume_parked_turn(
         # Not run, whatever the tier now says: a person said no, or nobody said yes.
         _granted, text = answer_text(item)
         output = item.output if item is not None else {}
-        if output.get("provider") == "mcp":
+        connect = item is not None and is_connect_item(item)
+        if connect:
+            # Declined to connect an account: not a rejected action, so no desktop rule applies.
+            _connected, text = connect_answer_text(item, str(output.get("label") or ""))
+        elif output.get("provider") == "mcp":
             # A desktop's on_reject (§3); may raise to stop the run. The stored arguments can be
             # cut short, but the id comes first (keys are sorted), so a pattern still finds it.
             found = _DESKTOP_ID.search(str(output.get("arguments", "")))

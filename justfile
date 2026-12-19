@@ -174,6 +174,10 @@ demo-tool-image provider="openrouter" model="moonshotai/kimi-k3":
 demo-ag-ui-interrupt-resume:
     uv run python packages/runtime/demos/ag_ui_interrupt_resume.py
 
+# Connect in chat: a call needing an unconnected account pauses the run; connecting resumes it.
+demo-connect-in-chat:
+    uv run python packages/runtime/demos/connect_in_chat.py
+
 # Files in an AG-UI chat: an inline image reaches the model, every file is named, no URL is fetched.
 demo-ag-ui-files:
     uv run python packages/runtime/demos/ag_ui_files.py

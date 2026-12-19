@@ -200,8 +200,8 @@ def test_resume_approve_continues_the_same_job_and_streams_only_what_follows(ser
     # The chat already showed the run up to the park; the resumed stream doesn't repeat it.
     shown_before = [e["delta"] for e in first if e["type"] == "TEXT_MESSAGE_CONTENT"]
     shown_after = [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"]
-    assert not any("awaits approval" in d for d in shown_after)
-    assert any("awaits approval" in d for d in shown_before)
+    assert not any("waiting for approval" in d for d in shown_after)
+    assert any("waiting for approval" in d for d in shown_before)
     calls = [e for e in events if e["type"] == "TOOL_CALL_START"]
     assert [c["toolCallName"] for c in calls] == ["append-note"]
     item = FileReviewQueue(root).get(interrupt["id"])
