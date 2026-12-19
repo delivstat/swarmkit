@@ -22,6 +22,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from swarmkit_runtime.credentials._service import PER_USER, identity_of
 from swarmkit_runtime.oauth import (
     PendingLogin,
     PendingLogins,
@@ -318,6 +319,8 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
             rows.append(
                 {
                     "credential_id": credential_id,
+                    # What a person calls it ("Outlook"), when the workspace names it.
+                    "label": str(entry.get("label") or "") or None,
                     "source": str(entry.get("source", "")),
                     "identity": identity,
                     "endpoint": config.get("endpoint"),
@@ -339,6 +342,18 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
     async def start_login(request: Request) -> dict[str, Any]:
         """Begin a login. Returns the URL the portal should open in a popup."""
         body = await request.json()
+        credential_id = str(body.get("credential_id", "")).strip() if isinstance(body, dict) else ""
+        declared = _declared_credentials(request).get(credential_id)
+        if (declared is None or identity_of(dict(declared)) != PER_USER) and not (
+            await _may_change_shared(request)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"{credential_id!r} is a shared account (or not declared); only an "
+                    "administrator can sign in to it"
+                ),
+            )
         # The redirect URI is derived from the request rather than configured: it must match
         # byte-for-byte what the provider was told at registration, and a hand-set value that
         # drifts from the actual origin fails at the redirect with a provider-side error nobody
@@ -434,7 +449,6 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
         value, and returned by nothing.
         """
         from swarmkit_runtime.credentials import CredentialError  # noqa: PLC0415
-        from swarmkit_runtime.credentials._service import PER_USER, identity_of  # noqa: PLC0415
         from swarmkit_runtime.governance import AuditEvent  # noqa: PLC0415
 
         runtime = getattr(request.app.state, "runtime", None)

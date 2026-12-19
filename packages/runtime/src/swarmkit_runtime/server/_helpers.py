@@ -194,7 +194,15 @@ def _required_action(method: str, path: str) -> str | None:  # noqa: PLR0911
         return "run"
     # Storing a secret for your own account (connect-in-chat.md §5) is the same kind of act as
     # disconnecting it: the owner is derived from the caller, so it can't touch anyone else's.
-    if method.upper() == "PUT" and path.startswith("/api/connect/") and path.endswith("/secret"):
+    # Signing in to your own account is the same: the token is stored under the caller. A shared
+    # (`global`) account still needs an administrator, which both handlers check, because its
+    # first stored owner is the one every run uses (connect-in-chat.md §6).
+    is_secret = (
+        method.upper() == "PUT" and path.startswith("/api/connect/") and path.endswith("/secret")
+    )
+    # A chat starts or follows a run, as `POST /run` does: run work, not administration.
+    is_chat = path in ("/api/ag-ui/run", "/api/ag-ui/run/attach")
+    if is_secret or is_chat or (method.upper() == "POST" and path == "/api/oauth/login"):
         return "run"
     if method.upper() == "GET":
         return "read"

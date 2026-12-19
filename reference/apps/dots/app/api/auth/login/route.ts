@@ -1,4 +1,4 @@
-import { ownerConfig } from "@/lib/auth-env";
+import { findUser, ownerConfig } from "@/lib/auth-env";
 import { verifyPassword } from "@/lib/password";
 import { COOKIE_NAME, cookieAttributes, signSession } from "@/lib/session";
 import { NextResponse } from "next/server";
@@ -29,7 +29,8 @@ export async function POST(req: Request): Promise<Response> {
 	if (!username || !password) {
 		return NextResponse.json({ error: "username_and_password_required" }, { status: 400 });
 	}
-	if (username !== cfg.username || !verifyPassword(password, cfg.passwordHash)) {
+	const user = findUser(username);
+	if (!user || !verifyPassword(password, user.passwordHash)) {
 		return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
 	}
 	const { value, maxAge } = await signSession(username);

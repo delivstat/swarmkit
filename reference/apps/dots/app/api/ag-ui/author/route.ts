@@ -1,3 +1,4 @@
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy POST /api/ag-ui/author → SwarmKit's POST /api/ag-ui/run with the Dot Author topology.
@@ -38,8 +39,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 		context: { ...(body.context ?? {}), topology: "author" },
 	};
 
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/ag-ui/run`, {
+	const upstream = await serveFetch("/api/ag-ui/run", {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "text/event-stream" },
 		body: JSON.stringify(forwarded),

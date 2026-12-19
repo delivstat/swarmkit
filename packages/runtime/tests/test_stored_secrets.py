@@ -307,3 +307,55 @@ def test_only_an_administrator_sets_a_shared_accounts_secret(
     assert response.status_code == status
     owner = {"team-wiki": "alice", "shared-kb": "ops"}.get(credential, "")
     assert has_token(TokenStore(tmp_path), credential, owner) is (status == 200)
+
+
+@pytest.mark.parametrize(
+    ("caller", "credential", "status"),
+    [
+        ("alice", "personal-mail", 200),  # her own per-user account
+        ("alice", "gmail", 403),  # a shared account
+        ("alice", "nothing-declared", 403),
+        ("root", "gmail", 200),
+    ],
+)
+def test_signing_in_to_a_shared_account_needs_an_administrator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str, credential: str, status: int
+) -> None:
+    """The login route is `run` so a person can connect their own account from a chat; a
+    shared one stays an administrator's, for the reason a shared secret does."""
+    import swarmkit_runtime.server._routes_oauth as routes  # noqa: PLC0415
+
+    async def fake_prepare(*_args: Any, **_kwargs: Any) -> tuple[Any, str]:
+        return SimpleNamespace(state="s1"), "https://idp.example/authorize"
+
+    monkeypatch.setattr(routes, "prepare_login", fake_prepare)
+    client = _signed_in_client(tmp_path)
+    declared = dict(CREDENTIALS)
+    declared["personal-mail"] = {
+        "source": "oauth",
+        "identity": "per-user",
+        "config": {"endpoint": "https://mail.example/mcp"},
+    }
+    client.app.state.runtime.workspace = SimpleNamespace(  # type: ignore[attr-defined]
+        raw=SimpleNamespace(credentials=declared)
+    )
+    response = client.post(
+        "/api/oauth/login",
+        json={"credential_id": credential},
+        headers={"Authorization": f"Bearer {caller}-key"},
+    )
+    assert response.status_code == status, response.text
+    if status == 200:
+        assert response.json()["authorization_url"] == "https://idp.example/authorize"
+
+
+def test_signing_in_is_run_tier() -> None:
+    assert _required_action("POST", "/api/oauth/login") == "run"
+    assert _required_action("POST", "/api/oauth/clients") == "admin"
+
+
+def test_chatting_is_run_tier() -> None:
+    """A chat starts a run, as POST /run does; it was admin by falling under /api/ (#1253)."""
+    assert _required_action("POST", "/api/ag-ui/run") == "run"
+    assert _required_action("POST", "/api/ag-ui/run/attach") == "run"
+    assert _required_action("POST", "/run") == "run"

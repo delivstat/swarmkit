@@ -9,6 +9,9 @@ async function loadTopologies(): Promise<string[]> {
 	try {
 		const res = await fetch(`${protocol}://${host}/api/topologies`, {
 			cache: "no-store",
+			// A page's own call into dots' API is a new request: without the session cookie the
+			// login check refuses it, and serve wouldn't know whose data to return.
+			headers: { cookie: h.get("cookie") ?? "" },
 		});
 		if (!res.ok) return [];
 		const body = (await res.json()) as { names?: string[] };

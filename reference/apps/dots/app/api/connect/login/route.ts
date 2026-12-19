@@ -1,4 +1,5 @@
 import { forwardedHeaders, loginBody } from "@/lib/connect";
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy POST /api/connect/login → SwarmKit's POST /api/oauth/login (connect-in-chat.md §2).
@@ -13,8 +14,7 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest): Promise<Response> {
 	const body = loginBody(await req.json().catch(() => null));
 	if ("error" in body) return NextResponse.json(body, { status: 400 });
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/oauth/login`, {
+	const upstream = await serveFetch("/api/oauth/login", {
 		method: "POST",
 		headers: { "content-type": "application/json", ...forwardedHeaders(req.headers, req.nextUrl) },
 		body: JSON.stringify(body),

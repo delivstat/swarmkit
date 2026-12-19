@@ -1,3 +1,4 @@
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // GET /api/topologies — forward to swarmkit serve's /topologies so the /dots/new form can
@@ -11,9 +12,8 @@ interface TopologiesPayload {
 }
 
 export async function GET(_req: NextRequest): Promise<Response> {
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
 	try {
-		const res = await fetch(`${base}/topologies`, {
+		const res = await serveFetch("/topologies", {
 			headers: { accept: "application/json" },
 		});
 		if (!res.ok) return NextResponse.json({ names: [] });

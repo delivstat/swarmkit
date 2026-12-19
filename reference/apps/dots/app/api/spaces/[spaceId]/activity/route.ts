@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { serveFetch } from "@/lib/serve";
 import { correlationIdFor, findSpace } from "@/lib/spaces.config";
 
 // GET /api/spaces/<spaceId>/activity — proxy to SwarmKit's /jobs/history?correlation_id=...
@@ -20,9 +21,8 @@ export async function GET(
 	const space = await findSpace(spaceId);
 	if (!space) return NextResponse.json({ error: "space_not_found" }, { status: 404 });
 
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
 	const corr = correlationIdFor(spaceId);
-	const upstream = await fetch(`${base}/jobs/history?correlation_id=${encodeURIComponent(corr)}`, {
+	const upstream = await serveFetch(`/jobs/history?correlation_id=${encodeURIComponent(corr)}`, {
 		cache: "no-store",
 	});
 	if (!upstream.ok) {

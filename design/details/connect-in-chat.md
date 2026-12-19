@@ -210,11 +210,21 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    - the pasted-key check. **Found:** AG-UI's client refuses any run while an interrupt is pending,
      first thing in `runAgent`, so a middleware never sees a message typed while a card is open.
      dots checks in an `HttpAgent` subclass instead. Typing anything else then fails (#1248).
-5. **More than one person:**
-   - dots' JWT and JWKS;
-   - `auth: jwt`;
-   - per-user credentials;
-   - a real Gmail connection, checked by hand.
+5. **More than one person (done, runtime 1.291.0):**
+   - dots' JWT and JWKS: ES256, five minutes, `sub` the signed-in person, from one helper every
+     serve call goes through (`lib/serve.ts`), on only with `DOTS_SERVE_AUTH=jwt`. The JWKS is at
+     `/api/auth/jwks`, not `/.well-known/jwks.json`: dots' login check already exempts
+     `/api/auth/*`, and serve takes `jwks_url` anyway. `DOTS_USERS` adds people besides the owner;
+     the owner's token carries `serve:admin`, everyone else's `read` and `run`;
+   - `auth: jwt`, opt-in in the workspace (serve's own portal then needs a token too);
+   - per-user credentials. Signing in and storing a key are `run` for a `per-user` account and
+     `admin` for a shared one;
+   - a real Gmail connection, checked by hand: **not done**, it needs a Google account.
+   **Found:** serve dropped every per-user server at startup (#1251, fixed in 1.290.1); a chat
+   needed `serve:admin` (#1253); dots' Connections page read a shape serve never returned, and its
+   pages called dots' API without the session, so it was always empty; a chat's files base came
+   from the browser's thread id alone, so it now includes the person. serve doesn't scope runs to
+   people yet (#1254).
 6. **Another provider:** the add-a-connection card.
 
 ## Decisions on the open questions

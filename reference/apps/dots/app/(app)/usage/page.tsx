@@ -26,6 +26,9 @@ async function loadUsage(): Promise<UsagePayload> {
 	try {
 		const res = await fetch(`${protocol}://${host}/api/usage`, {
 			cache: "no-store",
+			// A page's own call into dots' API is a new request: without the session cookie the
+			// login check refuses it, and serve wouldn't know whose data to return.
+			headers: { cookie: h.get("cookie") ?? "" },
 		});
 		if (!res.ok) return { summary: {}, by_model: [] };
 		return (await res.json()) as UsagePayload;

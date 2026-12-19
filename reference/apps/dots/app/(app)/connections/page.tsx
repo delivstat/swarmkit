@@ -19,6 +19,9 @@ async function loadConnections(): Promise<Row[]> {
 	try {
 		const res = await fetch(`${protocol}://${host}/api/connections`, {
 			cache: "no-store",
+			// A page's own call into dots' API is a new request: without the session cookie the
+			// login check refuses it, and serve wouldn't know whose data to return.
+			headers: { cookie: h.get("cookie") ?? "" },
 		});
 		if (!res.ok) return [];
 		const body = (await res.json()) as { rows?: Row[] };
@@ -52,6 +55,7 @@ export default async function ConnectionsPage(): Promise<React.ReactElement> {
 					{rows.map((row) => (
 						<div
 							key={row.credential_id}
+							data-testid={`connection-${row.credential_id}`}
 							className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-4"
 						>
 							<div>

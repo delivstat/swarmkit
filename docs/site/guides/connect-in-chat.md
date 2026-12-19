@@ -119,13 +119,49 @@ interrupt has `metadata.kind: "stored"`, the `hint`, and no `endpoint`.
   as an `HttpAgent` subclass, because AG-UI's client refuses any new run while a card is open
   (#1248), before a middleware would see it.
 
+## More than one person
+
+When several people share your app, each "check my mail" should use that person's own account.
+Three settings do it:
+
+1. **The accounts are `identity: per-user`** in `workspace.yaml`, so each resolves to the caller's own token.
+2. **serve knows who is calling.** Your app signs a short-lived token per request, and serve verifies it:
+
+   ```yaml
+   server:
+     auth:
+       provider: jwt
+       config:
+         issuer: dots                 # what your app puts in `iss`
+         audience: swarmkit
+         jwks_url: http://dots-app:3500/api/auth/jwks
+   ```
+
+3. **Your app sends it on every call to serve**, not just the chat: the sign-in, the secret, the
+   connections list, the stop button. dots does this in one place (`lib/serve.ts`): an ES256 JWT,
+   five minutes, `sub` the signed-in person, `scope` `serve:read serve:run` (the owner also gets
+   `serve:admin`).
+
+Then a person may connect their own `per-user` accounts from the chat; a shared (`global`) one
+needs an administrator. When someone declines, the agent is told who ("bob chose not to connect
+Gmail").
+
+<img src="../../img/dots/people-bob-declined.png" alt="bob declines Gmail; the agent is told bob chose not to connect it" width="100%">
+
+**Keep each person's data apart in your app too.** serve keeps accounts apart, but a run's other
+inputs are yours: dots derives a chat's files base from the signed-in person, not just the thread id
+the browser sends, so nobody reaches another person's uploads by reusing their thread id. serve
+doesn't yet limit runs to the person who started them (#1254): a `read` caller can list
+everyone's.
+
 ## Checking it
 
 - **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with two fake providers in place of Gmail and Outlook and a scripted Mail Dot. `reference/apps/dots/scripts/connect-flow.mjs` checks it asks which account, declines once, signs in to Outlook, checks the same run reads the mail and that the next request doesn't ask again, and scans every response the browser received for the providers' tokens. Then Work mail: the app password pasted into the chat is held and saved from the notice; disconnected, it's connected again from the card's field; and the password was sent only to `PUT /api/connect/work-mail/secret`, twice, and never came back in any response.
+- **Two people:** `dots_connect_serve.py --per-person http://127.0.0.1:3500/api/auth/jwks` makes the mail accounts per-user and has serve verify dots' tokens; run dots with `DOTS_SERVE_AUTH=jwt DOTS_USERS="bob=<hash>"`. `scripts/people-flow.mjs` checks serve refuses an unsigned request, the owner connects Outlook, bob is still asked, declines Gmail by name and connects his own Outlook, each Connections page shows only that person's accounts, and the provider issued two different tokens.
 - **Untrusted forwarded headers:** a login from a peer not in `trusted_proxies` gets serve's own address as its redirect URI, whatever headers it sends.
 
 ## Limits
 
 - **Typing while a card is open fails** (#1248): AG-UI's client refuses a new run until the card is answered. A pasted key is still held; any other message isn't sent.
-- **One person.** In single-person mode the token belongs to whoever signs in; per-person accounts come with signed-in identities (design slice 5).
+- **Runs are visible across people** (#1254): accounts are separate, runs aren't yet.
 - **Real Gmail and Outlook sign-ins** need your own Google and Microsoft accounts and an OAuth client for Google; the demo uses fake providers.

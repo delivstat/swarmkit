@@ -8,6 +8,7 @@ import {
 	uploadFile,
 } from "@/lib/chat-files";
 import { findDot } from "@/lib/dots.config";
+import { currentUser } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Files attached in a chat (design/details/dots-files.md §3). The session is checked by the
@@ -43,7 +44,7 @@ async function chat(req: NextRequest): Promise<Chat> {
 	if (!threadId || threadId.length > 200) {
 		return { ok: false, error: NextResponse.json({ error: "bad_thread" }, { status: 400 }) };
 	}
-	return { ok: true, cfg, kb: chatBaseId(dot.id, threadId) };
+	return { ok: true, cfg, kb: chatBaseId(dot.id, threadId, await currentUser()) };
 }
 
 function failed(e: unknown): NextResponse {

@@ -1,4 +1,5 @@
 import { forwardedHeaders } from "@/lib/connect";
+import { serveFetch } from "@/lib/serve";
 import type { NextRequest } from "next/server";
 
 // Proxy GET /auth/mcp/callback → SwarmKit's GET /auth/mcp/callback (connect-in-chat.md §2).
@@ -10,8 +11,7 @@ import type { NextRequest } from "next/server";
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest): Promise<Response> {
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/auth/mcp/callback${req.nextUrl.search}`, {
+	const upstream = await serveFetch(`/auth/mcp/callback${req.nextUrl.search}`, {
 		headers: forwardedHeaders(req.headers, req.nextUrl),
 		redirect: "manual",
 	});

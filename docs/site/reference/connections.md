@@ -227,6 +227,27 @@ An agent's prompt then decides: one connected, use it; none connected and one of
 chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
 (`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
 
+## More than one person
+
+With `identity: per-user`, each person's runs use their own account: the credential resolves to the
+token of whoever started the run, and a run's session to the server is keyed to them. That needs
+serve to know who each caller is (`server.auth.provider: jwt` or `api_key`).
+
+- **Who may connect what.** Signing in (`POST /api/oauth/login`) and storing a key
+  (`PUT /api/connect/{credential}/secret`) are the `run` tier for a `per-user` account: the token is
+  stored under the caller and can't be anyone else's. A shared (`global`) account, or one the
+  workspace doesn't declare, needs `serve:admin` (403 otherwise): its first stored owner is the one
+  every run uses, so a `run` caller setting it would put their account behind everybody's runs.
+- **Each person's list.** `GET /api/oauth/my-credentials` answers for the caller only, with each
+  account's `label`; `GET /api/oauth/credentials` (every owner) is `admin`.
+- **At startup** serve leaves a `per-user` server unconnected, since nobody is calling yet; it
+  connects at each caller's first call.
+- **Runs aren't scoped to people yet.** Accounts are separate, but a `read` caller can list
+  everyone's runs and their answers (#1254).
+- **A chat app** signs each person's requests itself: dots mints a five-minute ES256 JWT per
+  request and serve verifies it against dots' JWKS ([Connect an account from the
+  chat](../guides/connect-in-chat.md#more-than-one-person)).
+
 ## A key or app password instead of a sign-in
 
 Some providers have no OAuth, only an API key or an app password: a self-hosted mail server, a small
