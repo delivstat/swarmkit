@@ -101,11 +101,14 @@ def _resource_metadata_url(header: str) -> str:
 async def discover_metadata(endpoint: str, *, client: httpx.AsyncClient) -> dict[str, Any]:
     """Find the authorization server for an MCP endpoint.
 
-    Two routes, in the order the MCP authorization spec expects:
+    Three routes, in the order the MCP authorization spec expects:
 
     1. An unauthenticated request answers 401 with `WWW-Authenticate: Bearer resource_metadata=…`,
        naming the protected-resource document that names the authorization server.
-    2. Failing that, the well-known authorization-server metadata (RFC 8414) at the endpoint's
+    2. The protected-resource document at its well-known address (RFC 9728): with the endpoint's
+       path inserted, then at the root. Google's MCP servers publish only the first
+       (`/.well-known/oauth-protected-resource/mcp/v1`) and name nothing in the probe's 401.
+    3. Failing that, the well-known authorization-server metadata (RFC 8414) at the endpoint's
        origin.
 
     Returning a dict rather than a typed object on purpose: providers add fields, and a strict model
@@ -118,31 +121,46 @@ async def discover_metadata(endpoint: str, *, client: httpx.AsyncClient) -> dict
     except httpx.HTTPError:
         pass
 
-    if resource_meta_url:
-        try:
-            resource = (await client.get(resource_meta_url)).json()
-            servers = resource.get("authorization_servers") or []
-            if servers:
-                return await _authorization_server_metadata(str(servers[0]), client=client)
-        except (httpx.HTTPError, ValueError):
-            pass
+    url = httpx.URL(endpoint)
+    origin = str(url.copy_with(path="", query=None, fragment=None)).rstrip("/")
+    candidates = [resource_meta_url] if resource_meta_url else []
+    path = url.path.rstrip("/")
+    if path:
+        candidates.append(f"{origin}/.well-known/oauth-protected-resource{path}")
+    candidates.append(f"{origin}/.well-known/oauth-protected-resource")
 
-    origin = httpx.URL(endpoint)
-    return await _authorization_server_metadata(
-        str(origin.copy_with(path="", query=None, fragment=None)), client=client
-    )
+    for candidate in candidates:
+        try:
+            resp = await client.get(candidate)
+            if resp.status_code >= 400:
+                continue
+            servers = resp.json().get("authorization_servers") or []
+        except (httpx.HTTPError, ValueError, AttributeError):
+            continue
+        if servers:
+            return await _authorization_server_metadata(str(servers[0]), client=client)
+
+    return await _authorization_server_metadata(origin, client=client)
 
 
 async def _authorization_server_metadata(
     issuer: str, *, client: httpx.AsyncClient
 ) -> dict[str, Any]:
     base = issuer.rstrip("/")
-    for suffix in (
-        "/.well-known/oauth-authorization-server",
-        "/.well-known/openid-configuration",
-    ):
+    url = httpx.URL(base)
+    path = url.path.rstrip("/")
+    origin = str(url.copy_with(path="", query=None, fragment=None)).rstrip("/")
+    addresses = []
+    if path:
+        # RFC 8414 §3.1: for an issuer with a path, the well-known part goes before the path.
+        addresses.append(f"{origin}/.well-known/oauth-authorization-server{path}")
+    addresses += [
+        f"{base}/.well-known/oauth-authorization-server",
+        f"{base}/.well-known/openid-configuration",
+    ]
+    for address in addresses:
         try:
-            resp = await client.get(base + suffix)
+            resp = await client.get(address)
             if resp.status_code < 400:
                 data = resp.json()
                 if data.get("authorization_endpoint") and data.get("token_endpoint"):

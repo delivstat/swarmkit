@@ -57,6 +57,15 @@ the flow:
 4. The provider sends the browser back to `GET /auth/mcp/callback`; the runtime exchanges the code
    for tokens and stores them.
 
+Discovery follows the MCP authorization spec: the `resource_metadata` a 401 names, then the
+protected-resource document at its well-known address (RFC 9728, with the endpoint's path inserted,
+then at the root), then the authorization server's own metadata (RFC 8414). **Google's MCP servers**
+(`https://gmailmcp.googleapis.com/mcp/v1`, `https://calendarmcp.googleapis.com/mcp/v1`) are found
+this way but don't let clients register themselves: create one OAuth client in Google Cloud, with
+`{public origin}/auth/mcp/callback` as a redirect URI, and register it once with
+`POST /api/oauth/clients` (`issuer: https://accounts.google.com`). Every Google server in the
+workspace uses it.
+
 **Behind a proxy, or an app that forwards the callback** (dots does: the provider sends the browser
 to dots, and dots passes the callback to serve), serve's own address isn't the one people reach.
 The redirect URI is then built from, in order:
