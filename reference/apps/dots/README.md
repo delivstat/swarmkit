@@ -95,6 +95,26 @@ SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
 
 The demo installs `simple-kb[serve]` only, which reads Markdown and text. Open the Files Dot, attach `scripts/fixtures/q3-report.md` and ask "What was the Q3 total?". `scripts/files-flow.mjs` drives and checks that flow (`SESSION_SECRET=… node scripts/files-flow.mjs [--shots <dir>]`).
 
+## Connecting an account from the chat
+
+When a Dot needs an account nobody has connected ("check my mail"), the run pauses and the chat shows a card: **Sign in to <account>**, or **Not now**. Signing in opens the provider in a popup; when it closes, the same run carries on by itself. "Not now" tells the agent to carry on without it. Design: [`design/details/connect-in-chat.md`](../../../design/details/connect-in-chat.md); a guide for any chat app: [Connect an account from the chat](../../../docs/site/guides/connect-in-chat.md).
+
+- **The card** (`components/chat/connect-card.tsx`) is built from the AG-UI interrupt's metadata (`lib/connect.ts`), which serve fills from the workspace, never from the model.
+- **The sign-in** goes through dots: `POST /api/connect/login` starts it at serve, and the provider sends the popup back to dots' `/auth/mcp/callback`, which passes it to serve. serve stores the token; dots and the browser never see it.
+- **The return address:** dots sends its own public address in `X-Forwarded-Host`. serve believes that only from the workspace's `server.trusted_proxies`: loopback for `pnpm dev`, and `172.31.249.10`, dots' fixed address on the `dots-proxy` network in `docker-compose.yml`. That subnet is fixed, so one dots stack per host.
+
+To try it without a Google account or paid model calls, serve the demo workspace with a fake mail provider (real OAuth: PKCE, a consent page, a token only it accepts) and a scripted Morning Brief:
+
+```bash
+# terminal 1 — in the main repo
+uv run python packages/runtime/demos/dots_connect_serve.py --port 8199
+
+# terminal 2
+SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
+```
+
+Open the Morning Brief Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
+
 ## Structure
 
 ```

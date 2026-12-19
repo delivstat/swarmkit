@@ -119,6 +119,14 @@ services:
     volumes:
       - dots-workspace:/workspace
       - skb-token:/skb-token:ro
+    networks:
+      default: {}
+      # dots signs people in to their accounts from the chat (design/details/connect-in-chat.md):
+      # the provider sends them back to dots, and dots passes that on to serve with its public
+      # address in X-Forwarded-Host. serve believes that only from `server.trusted_proxies`, so
+      # dots reaches serve over this network, from the one address the workspace trusts.
+      dots-proxy:
+        aliases: [swarmkit-proxy]
     ports:
       # Host port 8099 keeps the Cloudflare tunnel wiring stable with the dev-up.sh script.
       - "8099:8000"
@@ -142,7 +150,8 @@ services:
     env_file:
       - .env.docker
     environment:
-      - SWARMKIT_URL=http://swarmkit:8000
+      # Over dots-proxy (below), so serve sees dots' fixed address and trusts its forwarded host.
+      - SWARMKIT_URL=http://swarmkit-proxy:8000
       # Files in a chat (lib/chat-files.ts): off unless both resolve.
       - SKB_URL=http://skb:8765
       - SKB_TOKEN_FILE=/skb-token/token
@@ -155,6 +164,20 @@ services:
     volumes:
       - dots-workspace:/app/workspace
       - skb-token:/skb-token:ro
+    networks:
+      default: {}
+      dots-proxy:
+        # The address the workspace's `server.trusted_proxies` names.
+        ipv4_address: 172.31.249.10
+
+networks:
+  # Only serve and dots join it, with a fixed subnet, so serve trusts dots' forwarded headers
+  # without trusting anything else on the host (the Cloudflare tunnel reaches serve on 8099
+  # through the default network's gateway, which stays untrusted).
+  dots-proxy:
+    ipam:
+      config:
+        - subnet: 172.31.249.0/24
 
 volumes:
   dots-workspace:

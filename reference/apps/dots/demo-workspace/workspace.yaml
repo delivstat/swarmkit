@@ -23,3 +23,10 @@ credentials:
     source: env
     config:
       env: SKB_TOKEN
+
+# Connecting an account from the chat (design/details/connect-in-chat.md): the provider sends the
+# sign-in back to dots, which passes it on with its own public address. serve believes that address
+# only from these peers: dots in `pnpm dev` (loopback), and dots in docker-compose.yml, which has a
+# fixed address on its own network for exactly this.
+server:
+  trusted_proxies: [127.0.0.1, "::1", 172.31.249.10]

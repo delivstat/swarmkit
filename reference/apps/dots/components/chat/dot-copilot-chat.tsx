@@ -3,10 +3,12 @@
 import { type BaseEvent, HttpAgent } from "@ag-ui/client";
 import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import "@copilotkit/react-core/v2/styles.css";
+import { type ConnectRequest, type Interrupt, connectRequestOf } from "@/lib/connect";
 import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
 import { uploadToChat } from "@/lib/upload-to-chat";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type ConnectAnswer, ConnectCard } from "./connect-card";
 import {
 	type ApprovalAnswer,
 	ApprovalCards,
@@ -22,8 +24,9 @@ import { Greeting } from "./greeting";
 // (design/details/dots-operator.md §5): its screenshots, the approvals it waits for, and Stop, all
 // in the same window as the conversation. The panel is fed from the same HttpAgent's events, so it
 // shows exactly what the chat shows. A run that never uses a desktop never opens it.
-
-type Interrupt = { id: string; message?: string; metadata?: Record<string, unknown> };
+//
+// A run that needs an account nobody has connected shows a connect card under the conversation
+// (design/details/connect-in-chat.md §2): sign in in a popup, and the run carries on by itself.
 
 function toApproval(i: Interrupt): PanelApproval {
 	const m = i.metadata ?? {};
@@ -75,6 +78,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 		EMPTY_FEED,
 	);
 	const [approvals, setApprovals] = useState<PanelApproval[]>([]);
+	const [connects, setConnects] = useState<ConnectRequest[]>([]);
 	const [notice, setNotice] = useState<string>();
 	const [hasMessages, setHasMessages] = useState(false);
 	// Files: on when dots' server has simple-kb set up for this Dot (GET /api/files).
@@ -101,12 +105,16 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 		};
 		if (e.type === "RUN_STARTED") {
 			setApprovals([]);
+			setConnects([]);
 			setNotice(undefined);
 			if (e.metadata?.jobId) sessionStorage.setItem(jobKey(dot.id), e.metadata.jobId);
 		}
 		if (e.type === "RUN_FINISHED") {
 			if (e.outcome?.type === "interrupt") {
-				setApprovals((e.outcome.interrupts ?? []).map(toApproval));
+				const interrupts = e.outcome.interrupts ?? [];
+				const asked = interrupts.map((i) => connectRequestOf(i));
+				setConnects(asked.filter((c): c is ConnectRequest => c !== undefined));
+				setApprovals(interrupts.filter((i) => i.reason !== "connect").map(toApproval));
 			} else {
 				sessionStorage.removeItem(jobKey(dot.id));
 			}
@@ -151,6 +159,16 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 			});
 		},
 		[agent, approvals],
+	);
+
+	const connect = useCallback(
+		async (id: string, reply: ConnectAnswer): Promise<void> => {
+			if (!connects.some((c) => c.id === id)) return;
+			await agent.runAgent({
+				resume: [{ interruptId: id, status: "resolved", payload: reply }],
+			});
+		},
+		[agent, connects],
 	);
 
 	// Stop asks serve to end the job; its desktops end with it. A stop is cooperative, so the
@@ -205,6 +223,13 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 						<output className="block border-t border-border px-4 py-2 text-muted-foreground text-sm">
 							{notice}
 						</output>
+					) : null}
+					{connects.length > 0 ? (
+						<div className="space-y-2 border-t border-border p-3">
+							{connects.map((c) => (
+								<ConnectCard key={c.id} request={c} onAnswer={(reply) => connect(c.id, reply)} />
+							))}
+						</div>
 					) : null}
 					{otherApprovals.length > 0 ? (
 						<div className="border-t border-border p-3">
