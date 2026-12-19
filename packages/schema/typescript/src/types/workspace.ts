@@ -1143,6 +1143,20 @@ export interface Server {
      */
     knowledge?: KnowledgeUploads;
     mcp?:       MCP;
+    /**
+     * The address people reach this server at, as scheme and host (no path):
+     * `https://swarmkit.example.com`. Used to build the OAuth sign-in's redirect URI when serve
+     * sits behind a proxy or an app that forwards the callback
+     * (design/details/connect-in-chat.md). Wins over forwarded headers.
+     */
+    public_url?: string;
+    /**
+     * Addresses or CIDR ranges of proxies whose `X-Forwarded-Host` and `X-Forwarded-Proto`
+     * serve believes when it builds the OAuth redirect URI. Empty by default: forwarded headers
+     * from anyone else are ignored, so a spoofed header can't send a sign-in's authorization
+     * code to another host.
+     */
+    trusted_proxies?: string[];
 }
 
 /**

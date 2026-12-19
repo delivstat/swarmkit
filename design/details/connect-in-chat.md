@@ -57,7 +57,7 @@ Because it reuses resumable approvals, everything already there applies:
 - **`connected`:** the runtime checks that a token now exists for that credential and owner. If it doesn't, it refuses with 409 "not connected yet", so a person who closed the popup early can try again. If it does, it re-runs the call that parked.
 - **`declined`:** the call fails with "the person chose not to connect <provider>", and the agent carries on without it.
 
-**Where it applies.** Only in a run with a person to ask: an AG-UI chat, or a `POST /run` from the portal. A CLI run, a trigger or a cron run has nobody to show a card to, so it fails as today, naming the credential. That's decided by whether the run's origin can show an interrupt, the same check parking uses.
+**Where it applies.** Wherever a `strict` call can ask for approval, because it's the same mechanism: an AG-UI chat, a `POST /run`, and a CLI run, which parks and prints how to resume (connect with `swarmkit connect`, then resume). Where there is no inbox to ask through (an MCP front door, the harness gateway) it fails as today, naming the credential. *As built in slice 1a; this paragraph first said CLI and trigger runs would fail, but a special case there would make a connect behave differently from an approval on the same run.*
 
 ### 2. The interrupt, and the card
 
@@ -185,7 +185,10 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
      connected checked against the token store; a server waiting at boot stays configured, and is
      connected before its tools are judged (a `readonly` server would otherwise deny every call of
      unknown effect before anyone was asked). Demo: `just demo-connect-in-chat`.
-   - **1b:** the redirect URI from a trusted proxy; the popup's message to its origin.
+   - **1b (done, runtime 1.286.0, schema 1.62.0):** `server.public_url` and
+     `server.trusted_proxies` build the redirect URI; the popup's message goes to the login's
+     origin. Found on the way and fixed on its own: the callback page didn't escape its message
+     (#1233).
 2. **The connect card in dots:**
    - the `/api/connect/*` and callback proxies;
    - the automatic resume;

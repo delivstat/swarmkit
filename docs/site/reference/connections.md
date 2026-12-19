@@ -57,6 +57,20 @@ the flow:
 4. The provider sends the browser back to `GET /auth/mcp/callback`; the runtime exchanges the code
    for tokens and stores them.
 
+**Behind a proxy, or an app that forwards the callback** (dots does: the provider sends the browser
+to dots, and dots passes the callback to serve), serve's own address isn't the one people reach.
+The redirect URI is then built from, in order:
+
+1. `server.public_url` (scheme and host, no path), when set;
+2. `X-Forwarded-Host` and `X-Forwarded-Proto`, **only** when the request comes from an address in
+   `server.trusted_proxies` (addresses or CIDR ranges; empty by default);
+3. the request's own base URL.
+
+A forwarded header from anyone else is ignored: believing it would let a caller choose where a
+person's authorization code is sent. The popup's "done" message goes only to the page that started
+the login (its `Origin` header, else serve's public origin), never to `"*"`; a callback that matches
+no login tells nobody.
+
 What is stored, and where: tokens live in `.swarmkit/state/oauth.db`, **encrypted** with a key from
 `SWARMKIT_OAUTH_KEY` or, when that is unset, one generated into `.swarmkit/oauth.key` on first use
 (back it up: losing it means logging in again). `GET /api/oauth/credentials` lists **metadata only**

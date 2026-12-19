@@ -50,6 +50,8 @@ class PendingLogin:
     owner: str
     redirect_uri: str
     metadata: dict[str, Any]
+    #: The origin of the page that started the login: the only page the popup tells it finished.
+    opener_origin: str = ""
     created_at: float = field(default_factory=time.monotonic)
 
     @property

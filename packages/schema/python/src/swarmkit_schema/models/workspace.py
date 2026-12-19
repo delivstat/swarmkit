@@ -763,6 +763,10 @@ class Mcp(BaseModel):
     )
 
 
+class TrustedProxy(RootModel[str]):
+    root: str = Field(..., min_length=1)
+
+
 class Identity2(BaseModel):
     """
     What the Agent Card says about this instance. Defaults come from the workspace name.
@@ -1914,6 +1918,16 @@ class ServerConfig(BaseModel):
     )
     jobs: Jobs | None = None
     mcp: Mcp | None = None
+    public_url: str | None = Field(
+        None,
+        description="The address people reach this server at, as scheme and host (no path): `https://swarmkit.example.com`. Used to build the OAuth sign-in's redirect URI when serve sits behind a proxy or an app that forwards the callback (design/details/connect-in-chat.md). Wins over forwarded headers.",
+        pattern="^https?://[^/?#]+$",
+    )
+    trusted_proxies: list[TrustedProxy] | None = Field(
+        [],
+        description="Addresses or CIDR ranges of proxies whose `X-Forwarded-Host` and `X-Forwarded-Proto` serve believes when it builds the OAuth redirect URI. Empty by default: forwarded headers from anyone else are ignored, so a spoofed header can't send a sign-in's authorization code to another host.",
+        validate_default=True,
+    )
     a2a: A2a | None = Field(
         None,
         description="A2A (Agent2Agent) server. When enabled, `swarmkit serve` publishes an Agent Card at /.well-known/agent-card.json with one skill per topology and answers the A2A task API at /a2a — a transport onto the same jobs, gates and audit as POST /run. See design/details/a2a-interop.md.",

@@ -25,6 +25,10 @@ class ServerCfg:
     #: `server.a2a.identity` as a plain dict (name / description / url / organization); the card
     #: builder fills what is missing from the workspace.
     a2a_identity: dict[str, str] = field(default_factory=dict)
+    #: `server.public_url`: scheme and host people reach serve at; builds the OAuth redirect URI.
+    public_url: str = ""
+    #: `server.trusted_proxies`: addresses or CIDRs whose forwarded headers serve believes.
+    trusted_proxies: tuple[str, ...] = ()
 
 
 def _parse_server_config(workspace: Any) -> ServerCfg:
@@ -55,6 +59,8 @@ def _parse_server_config(workspace: Any) -> ServerCfg:
             else _DEFAULT_A2A_ENABLED
         ),
         a2a_identity=identity,
+        public_url=str(getattr(server_raw, "public_url", None) or "").rstrip("/"),
+        trusted_proxies=tuple(str(p) for p in (getattr(server_raw, "trusted_proxies", None) or [])),
     )
 
 

@@ -254,6 +254,8 @@ server:
       description: Code review and triage swarms, human-gated.
       url: https://swarm.example.com   # set behind a proxy; default is the request's host
       organization: Example Org
+  public_url: https://chat.example.com   # where people reach serve; builds the OAuth redirect URI
+  trusted_proxies: [172.16.0.0/12]       # whose X-Forwarded-Host/-Proto to believe; empty by default
 ```
 
 `/capabilities` reports `features.a2a` so a fleet can see which instances publish a card.
