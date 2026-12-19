@@ -109,6 +109,13 @@ When a Dot needs an account nobody has connected ("check my mail"), the run paus
 - **A key or app password** (a provider with no OAuth, `source: stored`) gets a password field on the card instead of a sign-in. It goes to serve's encrypted store through `/api/connect/<credential>/secret`, never into the chat. A key pasted into the chat box by mistake is held before it's sent (`lib/secret-guard.ts`), with the choice to save it on the card, send it anyway, or discard it.
 - **Outlook** is Softeria's `ms-365-mcp-server`, read-only, mail and calendar only: `docker compose --profile outlook up`. It registers itself with Microsoft; for anything beyond a local try, register your own Entra app with dots' callback and set `MS365_MCP_CLIENT_ID`.
 
+**More than one person.** dots signs in its owner (`DOTS_OWNER_USERNAME`, `DOTS_OWNER_PASSWORD_HASH`) and anyone in `DOTS_USERS` (`alice=<hash>;bob=<hash>`, each hash from `scripts/hash-password.mjs`). For each to have their own accounts, serve has to tell them apart:
+
+- set `DOTS_SERVE_AUTH=jwt` for dots. Every call it makes to serve then carries a five-minute ES256 token naming the signed-in person (`lib/serve.ts`); the owner's also carries `serve:admin`. The key is `DOTS_JWT_PRIVATE_KEY` (PKCS#8 PEM) or the file `DOTS_JWT_KEY_FILE` (default `.dots/serve-jwt.pem`; in compose, the `dots-keys` volume), created on first use. The public key is at `/api/auth/jwks`.
+- in the workspace, set `server.auth` to `provider: jwt` with `issuer: dots`, `audience: swarmkit` and `jwks_url: http://dots-app:3500/api/auth/jwks`, and make the accounts `identity: per-user`.
+
+serve's own portal then needs a token too, so it stops working as a page you open directly. Runs aren't yet limited to the person who started them (#1254).
+
 To try it without real accounts or paid model calls, serve the demo workspace with fake providers standing in for Gmail and Outlook (real OAuth: PKCE, a consent page, a token only each accepts), a third, Work mail, that takes an app password (added to the demo's copy only), and a scripted Mail Dot:
 
 ```bash
@@ -119,7 +126,7 @@ uv run python packages/runtime/demos/dots_connect_serve.py --port 8199
 SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
 ```
 
-Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
+Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route. With two people (`--per-person`, below the flow's header), `scripts/people-flow.mjs` checks each gets their own (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
 
 ## Structure
 

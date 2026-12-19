@@ -24,8 +24,10 @@ Transport scopes (`serve:*`) gate which routes a caller may hit. A key's **tier*
 | tier | scopes | can |
 |---|---|---|
 | `read` | `serve:read` | GET everything (observe) |
-| `run` | `serve:read`, `serve:run` | + trigger runs, webhooks, conversations |
-| `admin` | `+ serve:admin` | + edit/deploy artifacts (`/api/*`), canary promote/rollback |
+| `run` | `serve:read`, `serve:run` | + trigger runs, webhooks, conversations, AG-UI chats (`/api/ag-ui/run`, `/attach`); connect your own `per-user` account (`POST /api/oauth/login`, `PUT /api/connect/{credential}/secret`) and disconnect it |
+| `admin` | `+ serve:admin` | + edit/deploy artifacts (other `/api/*` writes), canary promote/rollback; connect a shared (`global`) account |
+
+Runs aren't yet scoped to the person who started them: a `read` caller can list everyone's (#1254).
 
 `GET /health` is always unauthenticated. Transport scopes are separate from governance/IAM scopes —
 a token **cannot** carry a reserved-for-human scope (`skills:activate`, `topologies:modify`, …).

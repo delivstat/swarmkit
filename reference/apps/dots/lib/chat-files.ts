@@ -48,9 +48,19 @@ export function filesConfig(
 	return { url, token, maxFileBytes };
 }
 
-/** The base that holds one chat's files: `dots-` and 16 hex characters of the chat's hash. */
-export function chatBaseId(dotId: string, threadId: string): string {
-	return `dots-${createHash("sha256").update(`${dotId}:${threadId}`).digest("hex").slice(0, 16)}`;
+/**
+ * The base that holds one chat's files: `dots-` and 16 hex characters of the chat's hash.
+ *
+ * The thread id comes from the browser, so with more than one person the hash includes who is
+ * signed in, from the session: someone sending another person's thread id still gets a base of
+ * their own. The owner's hash leaves the user out, so chats from before there were other people
+ * keep their files.
+ */
+export function chatBaseId(dotId: string, threadId: string, user?: string | null): string {
+	const owner = process.env.DOTS_OWNER_USERNAME;
+	const key =
+		!user || user === owner ? `${dotId}:${threadId}` : `${user}\u0000${dotId}:${threadId}`;
+	return `dots-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
 }
 
 /** A file's name as simple-kb will keep it: the last path segment, without control characters. */

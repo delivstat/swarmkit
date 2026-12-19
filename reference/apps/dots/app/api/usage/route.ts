@@ -1,3 +1,4 @@
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy GET /api/usage → SwarmKit's GET /usage. Mirrors the connections proxy's shape: on
@@ -17,9 +18,8 @@ interface UsageSummary {
 }
 
 export async function GET(_req: NextRequest): Promise<Response> {
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
 	try {
-		const res = await fetch(`${base}/usage`, {
+		const res = await serveFetch("/usage", {
 			headers: { accept: "application/json" },
 		});
 		if (!res.ok) return NextResponse.json({ summary: {}, by_model: [] });

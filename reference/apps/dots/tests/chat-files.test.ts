@@ -183,3 +183,21 @@ describe("removeFile", () => {
 		});
 	});
 });
+
+describe("chatBaseId per person", () => {
+	it("gives another person a different base for the same chat", () => {
+		process.env.DOTS_OWNER_USERNAME = "owner";
+		const owners = chatBaseId("files", "files:default", "owner");
+		expect(chatBaseId("files", "files:default", "bob")).not.toBe(owners);
+		expect(chatBaseId("files", "files:default", "alice")).not.toBe(
+			chatBaseId("files", "files:default", "bob"),
+		);
+	});
+
+	it("keeps the owner's existing bases", () => {
+		process.env.DOTS_OWNER_USERNAME = "owner";
+		expect(chatBaseId("files", "files:default", "owner")).toBe(
+			chatBaseId("files", "files:default"),
+		);
+	});
+});

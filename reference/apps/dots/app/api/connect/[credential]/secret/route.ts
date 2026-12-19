@@ -1,4 +1,5 @@
 import { isCredentialName, secretBody } from "@/lib/connect";
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy PUT /api/connect/<credential>/secret → SwarmKit's PUT /api/connect/<credential>/secret
@@ -20,8 +21,7 @@ export async function PUT(
 	}
 	const body = secretBody(await req.json().catch(() => null));
 	if ("error" in body) return NextResponse.json(body, { status: 400 });
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/connect/${encodeURIComponent(credential)}/secret`, {
+	const upstream = await serveFetch(`/api/connect/${encodeURIComponent(credential)}/secret`, {
 		method: "PUT",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),

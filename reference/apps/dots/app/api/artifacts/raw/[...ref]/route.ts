@@ -1,3 +1,4 @@
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy GET /api/artifacts/raw/<ref> → SwarmKit's GET /api/artifacts/raw/<ref>.
@@ -15,8 +16,7 @@ export async function GET(
 ): Promise<Response> {
 	const { ref } = await params;
 	const path = ref.map(encodeURIComponent).join("/");
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/artifacts/raw/${path}`);
+	const upstream = await serveFetch(`/api/artifacts/raw/${path}`);
 	if (!upstream.ok || !upstream.body) {
 		return NextResponse.json({ error: "not_found" }, { status: upstream.status || 502 });
 	}

@@ -6,6 +6,7 @@ import {
 	oauthResult,
 	secretBody,
 } from "@/lib/connect";
+import { connectionRows } from "@/lib/connections";
 import { describe, expect, it } from "vitest";
 
 const connect = {
@@ -126,5 +127,34 @@ describe("secretBody", () => {
 		expect(secretBody({ secret: "x".repeat(MAX_SECRET_LENGTH + 1) })).toEqual({
 			error: "secret_too_long",
 		});
+	});
+});
+
+describe("connectionRows", () => {
+	it("maps serve's credentials to the page's rows, label first", () => {
+		const rows = connectionRows({
+			credentials: [
+				{
+					credential_id: "outlook",
+					label: "Outlook",
+					connected: true,
+					used_by: [{ id: "outlook-list-mail" }],
+				},
+				{ credential_id: "skb-dots", connected: null },
+			],
+		});
+		expect(rows).toEqual([
+			{
+				credential_id: "outlook",
+				display_name: "Outlook",
+				connected: true,
+				used_by: ["outlook-list-mail"],
+			},
+			{ credential_id: "skb-dots", display_name: "skb-dots", connected: null, used_by: [] },
+		]);
+	});
+
+	it("is empty when serve answers something else", () => {
+		expect(connectionRows({})).toEqual([]);
 	});
 });

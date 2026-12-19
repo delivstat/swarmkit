@@ -169,6 +169,34 @@ class MailMoves:
         return _say(f"Here's your mail. {said}")
 
 
+#: With --per-person, serve trusts dots' signed tokens (connect-in-chat.md §6), so each person's
+#: run uses their own accounts. dots must run with DOTS_SERVE_AUTH=jwt.
+PER_PERSON_AUTH = """\
+  auth:
+    provider: jwt
+    config:
+      issuer: dots
+      audience: swarmkit
+      jwks_url: {jwks_url}
+"""
+
+
+def make_per_person(root: Path, jwks_url: str) -> None:
+    """Turn the prepared copy into the per-person setup: serve verifies dots' JWTs, and the mail
+    accounts are `identity: per-user`, so one person's sign-in is never another's."""
+    workspace = root / "workspace.yaml"
+    text = workspace.read_text(encoding="utf-8")
+    if "\nserver:\n" not in text:
+        raise SystemExit("dots' demo workspace has no server block; update make_per_person()")
+    text = text.replace("\nserver:\n", "\nserver:\n" + PER_PERSON_AUTH.format(jwks_url=jwks_url), 1)
+    for name in ("gmail", "google-calendar", "outlook", "work-mail"):
+        anchor = f"\n  {name}:\n"
+        if anchor not in text:
+            raise SystemExit(f"no credential {name!r}; update make_per_person()")
+        text = text.replace(anchor, anchor + "    identity: per-user\n", 1)
+    workspace.write_text(text, encoding="utf-8")
+
+
 def prepare(root: Path, gmail: str, outlook: str, work_mail: str) -> None:
     """dots' demo workspace, with its Gmail and Outlook pointed at the fake providers, Work mail
     added, and the Mail Dot's model scripted."""
@@ -228,6 +256,11 @@ async def _serve(app: Any, port: int) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--port", type=int, default=8199)
+    parser.add_argument(
+        "--per-person",
+        metavar="JWKS_URL",
+        help="verify dots' signed tokens from this JWKS URL; mail accounts become per-user",
+    )
     args = parser.parse_args()
     ports = {"gmail": _free_port(), "outlook": _free_port(), "work-mail": _free_port()}
     work_env = {**os.environ, "FAKE_MAIL_APP_PASSWORD": APP_PASSWORD}
@@ -256,7 +289,14 @@ def main() -> int:
                 f"http://127.0.0.1:{ports['outlook']}/mcp",
                 f"http://127.0.0.1:{ports['work-mail']}/mcp",
             )
-            asyncio.run(_serve(create_app(root), args.port))
+            auth = None
+            if args.per_person:
+                make_per_person(root, args.per_person)
+                from swarmkit_runtime.cli._cmd_serve import _build_auth_provider  # noqa: PLC0415
+
+                auth = _build_auth_provider(root)
+                print(f"per person: serve trusts tokens signed by {args.per_person}", flush=True)
+            asyncio.run(_serve(create_app(root, auth_provider=auth), args.port))
     finally:
         for provider in providers:
             provider.terminate()

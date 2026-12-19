@@ -1,3 +1,4 @@
+import { serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy POST /api/ag-ui/attach → SwarmKit's POST /api/ag-ui/run/attach.
@@ -18,8 +19,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 	if (typeof body.jobId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.jobId)) {
 		return NextResponse.json({ error: "bad_job_id" }, { status: 400 });
 	}
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/ag-ui/run/attach`, {
+	const upstream = await serveFetch("/api/ag-ui/run/attach", {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "text/event-stream" },
 		body: JSON.stringify({

@@ -155,6 +155,9 @@ services:
       # Files in a chat (lib/chat-files.ts): off unless both resolve.
       - SKB_URL=http://skb:8765
       - SKB_TOKEN_FILE=/skb-token/token
+      # The key dots signs each person's requests to serve with, when DOTS_SERVE_AUTH=jwt
+      # (lib/serve-auth.ts). Kept on a volume so a recreated container keeps its key.
+      - DOTS_JWT_KEY_FILE=/app/.dots/serve-jwt.pem
     ports:
       # Host port 3509 keeps the Cloudflare tunnel wiring stable with the dev-up.sh script.
       - "3509:3500"
@@ -164,6 +167,7 @@ services:
     volumes:
       - dots-workspace:/app/workspace
       - skb-token:/skb-token:ro
+      - dots-keys:/app/.dots
     networks:
       default: {}
       dots-proxy:
@@ -200,5 +204,6 @@ networks:
 
 volumes:
   dots-workspace:
+  dots-keys:
   skb-data:
   skb-token:

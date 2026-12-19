@@ -1,5 +1,6 @@
 import { chatBaseId, filesConfig } from "@/lib/chat-files";
 import { findDot } from "@/lib/dots.config";
+import { currentUser, serveFetch } from "@/lib/serve";
 import { type NextRequest, NextResponse } from "next/server";
 
 // Proxy POST /api/ag-ui?dotId=<id> → SwarmKit's POST /api/ag-ui/run.
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 	// The chat's files: the base is derived here, and overwrites anything the browser sent, so a
 	// run's MCP server scoped to `{run.context.kb}` can only ever reach this chat's base.
 	if (filesConfig() && dot.files !== false) {
-		extraContext.kb = chatBaseId(dot.id, body.threadId ?? `${dot.id}:default`);
+		extraContext.kb = chatBaseId(dot.id, body.threadId ?? `${dot.id}:default`, await currentUser());
 	}
 	// `kb` is only ever the proxy's: dropped from what the browser sent, files on or off.
 	const { kb: _ignored, ...given } =
@@ -66,8 +67,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 		context: { ...given, ...extraContext },
 	};
 
-	const base = process.env.SWARMKIT_URL ?? "http://127.0.0.1:8000";
-	const upstream = await fetch(`${base}/api/ag-ui/run`, {
+	const upstream = await serveFetch("/api/ag-ui/run", {
 		method: "POST",
 		headers: { "content-type": "application/json", accept: "text/event-stream" },
 		body: JSON.stringify(forwarded),
