@@ -1,0 +1,10 @@
+# `server.public_url` and `server.trusted_proxies` — how serve builds the OAuth sign-in's redirect
+# URI behind a proxy or an app that forwards the callback (design/details/connect-in-chat.md).
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: public-callback
+  name: Public callback
+server:
+  public_url: https://dots.example.com
+  trusted_proxies: [10.0.0.0/8, 127.0.0.1]

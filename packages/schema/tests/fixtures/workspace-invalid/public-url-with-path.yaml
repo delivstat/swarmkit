@@ -1,0 +1,8 @@
+# `server.public_url` is scheme and host only: the callback path is the runtime's to add.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: public-callback
+  name: Public callback
+server:
+  public_url: https://dots.example.com/auth/mcp/callback

@@ -12,6 +12,7 @@ a token readable over HTTP is a token exfiltratable by anything that can read as
 from __future__ import annotations
 
 import html
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +32,7 @@ from swarmkit_runtime.oauth import (
     register_client,
 )
 from swarmkit_runtime.oauth._client_store import CLIENT_TYPES, ClientStore
+from swarmkit_runtime.server._public_url import opener_origin, public_base_url
 
 logger = logging.getLogger("swarmkit.oauth")
 
@@ -116,7 +118,7 @@ def _as_mapping(entry: Any) -> dict[str, Any]:
     return data
 
 
-def _close_window(message: str, *, ok: bool) -> HTMLResponse:
+def _close_window(message: str, *, ok: bool, opener_origin: str = "") -> HTMLResponse:
     """The callback lands in a popup. Say what happened, then close.
 
     A bare JSON body here would leave the person staring at `{"saved": true}` in a window they have
@@ -127,6 +129,14 @@ def _close_window(message: str, *, ok: bool) -> HTMLResponse:
     origin (#1233).
     """
     message = html.escape(message)
+    # Told only to the page that started the login (connect-in-chat.md §7). A callback that can't
+    # be matched to a login tells nobody: the window still says what happened.
+    notify = (
+        f"if (window.opener) {{ window.opener.postMessage({{swarmkitOAuth:{str(ok).lower()}}}, "
+        f"{json.dumps(opener_origin)}); }}"
+        if opener_origin
+        else ""
+    )
     colour = "#16a34a" if ok else "#dc2626"
     return HTMLResponse(
         f"""<!doctype html><meta charset=utf-8>
@@ -135,7 +145,7 @@ def _close_window(message: str, *, ok: bool) -> HTMLResponse:
 <p>{message}</p>
 <p style="color:#666">You can close this window.</p>
 <script>
-  if (window.opener) {{ window.opener.postMessage({{swarmkitOAuth:{str(ok).lower()}}}, "*"); }}
+  {notify}
   setTimeout(() => window.close(), {1200 if ok else 6000});
 </script>
 </body>""",
@@ -149,6 +159,7 @@ async def prepare_login(
     owner: str,
     *,
     clients: ClientStore | None = None,
+    opener_origin: str = "",
 ) -> tuple[PendingLogin, str]:
     """Discover, register if needed, and build the authorization URL.
 
@@ -213,6 +224,7 @@ async def prepare_login(
         endpoint=endpoint,
         owner=owner,
         redirect_uri=redirect_uri,
+        opener_origin=opener_origin,
         metadata={
             **metadata,
             "client_id": client_id,
@@ -315,9 +327,17 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
         # byte-for-byte what the provider was told at registration, and a hand-set value that
         # drifts from the actual origin fails at the redirect with a provider-side error nobody
         # can read.
-        redirect_uri = str(request.base_url).rstrip("/") + CALLBACK_PATH
+        # The redirect URI is the address people reach serve at, not its internal one: behind a
+        # proxy or an app that forwards the callback, that comes from `server.public_url` or a
+        # trusted proxy's forwarded headers, never from an untrusted caller's (_public_url.py).
+        base = public_base_url(request)
+        redirect_uri = base + CALLBACK_PATH
         login, url = await prepare_login(
-            body, redirect_uri, _owner_of(request), clients=service.clients
+            body,
+            redirect_uri,
+            _owner_of(request),
+            clients=service.clients,
+            opener_origin=opener_origin(request, base),
         )
         service.pending.add(login)
         return {"authorization_url": url, "state": login.state}
@@ -328,7 +348,9 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
         params = request.query_params
         if error := params.get("error"):
             detail = params.get("error_description") or error
-            return _close_window(f"The provider refused: {detail}", ok=False)
+            refused = service.pending.take(params.get("state", ""))
+            origin = refused.opener_origin if refused is not None else ""
+            return _close_window(f"The provider refused: {detail}", ok=False, opener_origin=origin)
 
         state = params.get("state", "")
         code = params.get("code", "")
@@ -341,7 +363,11 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
                 ok=False,
             )
         if not code:
-            return _close_window("The provider returned no authorization code.", ok=False)
+            return _close_window(
+                "The provider returned no authorization code.",
+                ok=False,
+                opener_origin=login.opener_origin,
+            )
 
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             try:
@@ -356,7 +382,9 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
                 )
             except PermissionError as exc:
                 logger.warning("OAuth exchange failed for %s: %s", login.credential_id, exc)
-                return _close_window(f"Token exchange failed: {exc}", ok=False)
+                return _close_window(
+                    f"Token exchange failed: {exc}", ok=False, opener_origin=login.opener_origin
+                )
 
         service.store.save(
             credential_id=login.credential_id,
@@ -371,7 +399,9 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
             },
         )
         logger.info("OAuth credential %r stored for %s", login.credential_id, login.owner)
-        return _close_window(f"Connected {login.credential_id}.", ok=True)
+        return _close_window(
+            f"Connected {login.credential_id}.", ok=True, opener_origin=login.opener_origin
+        )
 
     @app.delete("/api/oauth/credentials/{credential_id}")
     async def delete_credential(credential_id: str, request: Request) -> dict[str, Any]:
