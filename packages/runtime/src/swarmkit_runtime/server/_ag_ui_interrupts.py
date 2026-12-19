@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from swarmkit_runtime.mcp._approvals import is_connect_item
 from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 
 from ._routes_review import _TOOL_PROVIDERS, ReviewAction
@@ -32,6 +33,14 @@ RESPONSE_SCHEMA: dict[str, Any] = {
             "description": "Required to request changes: what to change.",
         },
     },
+}
+
+#: A connect interrupt's answers (connect-in-chat.md §2): the account is now connected, or the
+#: person chose not to connect it.
+CONNECT_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["action"],
+    "properties": {"action": {"enum": ["connected", "declined"]}},
 }
 
 #: What a cancelled interrupt tells the agent: it's a rejection, with the reason it happened.
@@ -62,6 +71,8 @@ def pending_interrupts(workspace_root: Path, job_id: str) -> list[dict[str, Any]
 
 
 def _interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
+    if is_connect_item(item):
+        return _connect_interrupt(item, job_id)
     out = item.output
     arguments = _as_object(out.get("arguments"))
     metadata: dict[str, Any] = {
@@ -83,6 +94,31 @@ def _interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
         "message": item.reason,
         "responseSchema": RESPONSE_SCHEMA,
         # No nulls: AG-UI clients refuse an optional field sent as null.
+        "metadata": {k: v for k, v in metadata.items() if v is not None},
+    }
+
+
+def _connect_interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
+    """A call waits for an account to be connected. Everything here comes from the workspace's
+    declaration and the call, never from the model's words, so a card built from it can't be
+    phrased by a prompt; no token or secret is in it."""
+    out = item.output
+    metadata: dict[str, Any] = {
+        "jobId": job_id,
+        "agentId": item.agent_id,
+        "server": out.get("server"),
+        "tool": out.get("tool"),
+        "credential": out.get("credential"),
+        "label": out.get("label") or out.get("credential"),
+        # What `POST /api/oauth/login` takes with the credential to start the sign-in.
+        "endpoint": out.get("endpoint") or None,
+        "kind": "oauth",
+    }
+    return {
+        "id": item.id,
+        "reason": "connect",
+        "message": item.reason,
+        "responseSchema": CONNECT_RESPONSE_SCHEMA,
         "metadata": {k: v for k, v in metadata.items() if v is not None},
     }
 
@@ -132,7 +168,9 @@ def plan_answers(
                 "own. Follow it with POST /api/ag-ui/run/attach.",
             )
         jobs.add(str(item.output.get("run_id") or ""))
-        planned.append((item, *_action(entry)))
+        planned.append(
+            (item, *(_connect_action(entry) if is_connect_item(item) else _action(entry)))
+        )
     if len(jobs) != 1 or "" in jobs:
         raise ResumeRefused(409, "the interrupts must all belong to one run")
     return jobs.pop(), planned
@@ -155,3 +193,22 @@ def _action(entry: ResumeEntry) -> tuple[ReviewAction, str]:
             422, f"interrupt {entry.interruptId}: a change request needs a comment saying what"
         )
     return action, comment
+
+
+def _connect_action(entry: ResumeEntry) -> tuple[ReviewAction, str]:
+    """``connected`` is recorded as an approval and ``declined`` as a rejection: the inbox keeps
+    its four statuses, and ``kind: connect`` says what they mean. ``connected`` is checked against
+    the token store when it's recorded (``answer_review_item``), not taken on trust."""
+    payload = entry.payload if isinstance(entry.payload, dict) else {}
+    if entry.status == "cancelled":
+        return "reject", CANCELLED_COMMENT
+    action = payload.get("action")
+    if action == "connected":
+        return "approve", ""
+    if action == "declined":
+        return "reject", "declined from the chat"
+    raise ResumeRefused(
+        422,
+        f"interrupt {entry.interruptId}: payload.action must be connected or declined, not "
+        f"{action!r}",
+    )

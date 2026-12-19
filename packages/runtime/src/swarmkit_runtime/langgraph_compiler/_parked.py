@@ -49,7 +49,9 @@ class TurnParked(Exception):
         self.rest = rest
         self.messages: list[Message] | None = None
         self.response: CompletionResponse | None = None
-        super().__init__(f"{parked.tool_name} awaits approval ({review_id})")
+        super().__init__(
+            f"waiting for {waiting_for(parked.tool_name or '', review_id)} ({review_id})"
+        )
 
     def at(self, messages: list[Message], response: CompletionResponse) -> TurnParked:
         """Record where in the loop this turn is: only the first (innermost) caller sets it."""
@@ -59,6 +61,14 @@ class TurnParked(Exception):
         return self
 
 
+def waiting_for(tool_name: str, review_id: str) -> str:
+    """What a parked call waits for, in a person's words: an approval, or an account to connect
+    (a connect item's id starts ``connect-``; connect-in-chat.md §1)."""
+    if review_id.startswith("connect-"):
+        return f"an account to be connected for {tool_name}"
+    return f"approval of {tool_name}"
+
+
 class ToolApprovalDeferredError(HITLDeferredError):
     """The run parked on a tool call's approval. A subclass of :class:`HITLDeferredError`, so serve
     marks the job ``deferred`` and the CLI prints the resume steps without knowing about it."""
@@ -66,7 +76,9 @@ class ToolApprovalDeferredError(HITLDeferredError):
     def __init__(self, agent_id: str, tool_name: str, review_id: str) -> None:
         self.review_id = review_id
         super().__init__(
-            agent_id, tool_name, f"waiting for approval of {tool_name} (review item {review_id})"
+            agent_id,
+            tool_name,
+            f"waiting for {waiting_for(tool_name, review_id)} (review item {review_id})",
         )
 
 

@@ -296,6 +296,13 @@ class MCPClientManager:
                 await self.get_session(server_id)
                 await self._cache_tool_schemas(server_id)
             except Exception as exc:
+                from swarmkit_runtime.credentials import NotConnected  # noqa: PLC0415
+
+                if isinstance(exc, NotConnected):
+                    # Nobody has connected this account yet. It stays configured: a run that
+                    # calls it asks a person to connect it (connect-in-chat.md §1).
+                    _logger.info("MCP server %r is waiting to be connected: %s", server_id, exc)
+                    continue
                 import sys  # noqa: PLC0415
 
                 detail = ""
@@ -321,6 +328,36 @@ class MCPClientManager:
             return None
         resolved: str = await self._credential_service.resolve(config.credentials_ref)
         return resolved
+
+    async def missing_connection(self, server_id: str) -> Exception | None:
+        """The ``NotConnected`` this server's credential raises now, or None.
+
+        Asked before a call's permission check (connect-in-chat.md §1): a server nobody has
+        connected couldn't list its tools, so their effects are unknown and a `readonly` tier would
+        deny every call before the missing account was ever noticed. A server that's connected now
+        but was waiting when its tools were listed has them learned here, so the check that follows
+        sees their real effects.
+        """
+        from swarmkit_runtime.credentials import NotConnected  # noqa: PLC0415
+
+        config = self._configs.get(server_id)
+        if config is None or not config.credentials_ref or self._credential_service is None:
+            return None
+        try:
+            await self._resolved_credential(server_id)
+        except NotConnected as exc:
+            return exc
+        except Exception:  # any other failure surfaces at the call, with its own message
+            return None
+        await self.learn_tools(server_id)
+        return None
+
+    async def learn_tools(self, server_id: str) -> None:
+        """List a server's tools if they aren't known yet; a failure is left to the call."""
+        if server_id in self._tool_schemas or server_id not in self._configs:
+            return
+        with contextlib.suppress(Exception):
+            await self._cache_tool_schemas(server_id)
 
     def _session_key(self, server_id: str) -> str:
         """The cache key a session for this server may be stored under.

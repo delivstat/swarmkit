@@ -7,6 +7,7 @@ See ``design/details/decision-skills.md``, ``design/details/mcp-client.md``,
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -16,9 +17,16 @@ from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.commands._config import CommandPackConfig
 from swarmkit_runtime.commands._governed import check_command_permission
 from swarmkit_runtime.commands._runner import CommandExecutionError, run_command
+from swarmkit_runtime.credentials import NotConnected
+from swarmkit_runtime.credentials._service import has_token
 from swarmkit_runtime.desktops._audit import record_desktop_action
 from swarmkit_runtime.governance import GovernanceProvider
-from swarmkit_runtime.mcp._approvals import InboxToolApprovals
+from swarmkit_runtime.mcp._approvals import (
+    ConnectRequest,
+    InboxToolApprovals,
+    ToolCallRequest,
+    ask_to_connect,
+)
 from swarmkit_runtime.mcp._client import MCPClientManager
 from swarmkit_runtime.mcp._governed import check_mcp_permission
 from swarmkit_runtime.model_providers import (
@@ -333,6 +341,24 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
     # The skill's pinned arguments win over the model's (desktop-stacks.md §2), and everything
     # downstream (policy, approval, audit, the call) sees the merged set.
     arguments = with_pinned(arguments, pinned_arguments(impl))
+    # An account nobody has connected is asked for first: until then the server's tools are
+    # unknown, and the permission check below would judge them blind (connect-in-chat.md §1).
+    probe = getattr(mcp_manager, "missing_connection", None)
+    missing = await probe(server_id) if inspect.iscoroutinefunction(probe) else None
+    if isinstance(missing, NotConnected):
+        assert mcp_manager is not None
+        refused = await _connect_then_learn(
+            mcp_manager,
+            governance,
+            missing,
+            skill_id=skill.id,
+            agent_id=agent_id,
+            server_id=server_id,
+            tool_name=tool_name,
+            arguments=arguments,
+        )
+        if refused:
+            return refused
     allowed, reason = await check_mcp_permission(
         mcp_manager,
         governance,
@@ -456,6 +482,31 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
                 return f"[skill:{skill.id}] MCP call timed out after {_timeout}s x {total} attempts"
         except LookupError as exc:
             return f"[skill:{skill.id}] {exc}"
+        except NotConnected as lost:
+            # Connected when the call was checked, gone by the time it was made (a token removed
+            # mid-run): ask again, then make the call once more. Nothing new is allowed by this:
+            # the call already passed its permission check.
+            refused = await _connect_then_learn(
+                mcp_manager,
+                governance,
+                lost,
+                skill_id=skill.id,
+                agent_id=agent_id,
+                server_id=server_id,
+                tool_name=tool_name,
+                arguments=arguments,
+            )
+            if refused:
+                return refused
+            try:
+                tool_response = await _asyncio.wait_for(
+                    mcp_manager.call_tool(server_id, tool_name, arguments), timeout=_timeout
+                )
+            except NotConnected as still:
+                return f"[skill:{skill.id}] MCP call failed: {still}"
+            except Exception as exc:
+                return f"[skill:{skill.id}] MCP call failed after connecting: {exc}"
+            break
         except Exception as exc:
             if _attempt == _max_retries:
                 return f"[skill:{skill.id}] MCP call failed: {exc}"
@@ -570,3 +621,79 @@ async def _execute_composed(
         model_provider=model_provider,
         model_name=model_name,
     )
+
+
+async def _ask_to_connect(
+    mcp_manager: MCPClientManager,
+    governance: GovernanceProvider | None,
+    missing: NotConnected,
+    *,
+    agent_id: str,
+    skill_id: str,
+    server_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> tuple[bool, str]:
+    """Ask a person to connect the account a call needs; ``(connected, reason)``."""
+    service: Any = getattr(mcp_manager, "_credential_service", None)
+    label = missing.credential
+    if service is not None:
+        try:
+            label = str(service.entry(missing.credential).get("label") or label)
+        except Exception:  # an undeclared credential can't be connected anyway; keep the name
+            label = missing.credential
+
+    def connected_now() -> bool:
+        store = getattr(service, "token_store", None)
+        return store is not None and has_token(store, missing.credential, missing.owner)
+
+    request = ConnectRequest(
+        call=ToolCallRequest(
+            agent_id=agent_id,
+            server_id=server_id,
+            tool_name=tool_name,
+            provider="mcp",
+            skill_id=skill_id,
+            arguments=arguments,
+        ),
+        credential=missing.credential,
+        owner=missing.owner,
+        endpoint=missing.endpoint,
+        label=label,
+    )
+    return await ask_to_connect(
+        None, governance, request, connected_now=connected_now, unavailable=str(missing)
+    )
+
+
+async def _connect_then_learn(
+    mcp_manager: MCPClientManager,
+    governance: GovernanceProvider | None,
+    missing: NotConnected,
+    *,
+    skill_id: str,
+    agent_id: str,
+    server_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> str:
+    """Ask a person to connect; once connected, learn the server's tools. Returns the refusal the
+    agent sees, or "" to go on with the call."""
+    connected, reason = await _ask_to_connect(
+        mcp_manager,
+        governance,
+        missing,
+        agent_id=agent_id,
+        skill_id=skill_id,
+        server_id=server_id,
+        tool_name=tool_name,
+        arguments=arguments,
+    )
+    if not connected:
+        return f"[skill:{skill_id}{DENIED_MARK}{reason}"
+    # The server couldn't list its tools before it was connected: learn them now, so the
+    # permission check sees their real effects and the model their parameters from the next turn.
+    learn = getattr(mcp_manager, "learn_tools", None)
+    if inspect.iscoroutinefunction(learn):
+        await learn(server_id)
+    return ""

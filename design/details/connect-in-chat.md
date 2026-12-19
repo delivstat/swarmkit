@@ -180,12 +180,12 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
 
 ## Slices
 
-1. **Park on a missing connection:**
-   - `NotConnected` and the `connect` item;
-   - the AG-UI interrupt;
-   - the redirect URI from a trusted proxy;
-   - the popup's message to its origin.
-   - Runtime and serve only, with tests.
+1. **Park on a missing connection** (split in two):
+   - **1a (done, runtime 1.285.0):** `NotConnected` and the `connect` item; the AG-UI interrupt;
+     connected checked against the token store; a server waiting at boot stays configured, and is
+     connected before its tools are judged (a `readonly` server would otherwise deny every call of
+     unknown effect before anyone was asked). Demo: `just demo-connect-in-chat`.
+   - **1b:** the redirect URI from a trusted proxy; the popup's message to its origin.
 2. **The connect card in dots:**
    - the `/api/connect/*` and callback proxies;
    - the automatic resume;

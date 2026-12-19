@@ -15,6 +15,7 @@ from swarmkit_runtime.credentials._service import (
     ConsentRequired,
     CredentialError,
     CredentialService,
+    NotConnected,
 )
 
-__all__ = ["ConsentRequired", "CredentialError", "CredentialService"]
+__all__ = ["ConsentRequired", "CredentialError", "CredentialService", "NotConnected"]

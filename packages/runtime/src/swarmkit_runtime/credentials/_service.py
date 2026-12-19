@@ -30,6 +30,8 @@ __all__ = [
     "ConsentRequired",
     "CredentialError",
     "CredentialService",
+    "NotConnected",
+    "has_token",
     "identity_of",
     "supports_per_user",
 ]
@@ -64,6 +66,21 @@ def identity_of(entry: dict[str, Any]) -> str:
 
 class CredentialError(RuntimeError):
     """A credential could not be resolved. Says which one, and what would fix it."""
+
+
+class NotConnected(CredentialError):
+    """No stored token for this credential and owner: a person can fix it by connecting.
+
+    A :class:`CredentialError`, so every caller that handles one already handles this. A run that
+    has a person to ask parks on it instead, and shows a connect card (connect-in-chat.md §1).
+    """
+
+    def __init__(self, message: str, *, credential: str, owner: str, endpoint: str = "") -> None:
+        super().__init__(message)
+        self.credential = credential
+        self.owner = owner
+        #: The server the login is for (`config.endpoint`); not a secret.
+        self.endpoint = endpoint
 
 
 class CredentialService:
@@ -197,7 +214,12 @@ class CredentialService:
         owner = self._owner_for(name, config, identity)
         meta = self.token_store.metadata(name, owner) if owner else None
         if meta is None:
-            raise CredentialError(self._no_token_message(name, owner, identity))
+            raise NotConnected(
+                self._no_token_message(name, owner, identity),
+                credential=name,
+                owner=owner,
+                endpoint=str(config.get("endpoint", "")),
+            )
 
         if _expires_within(meta, run_window_s()):
             async with httpx.AsyncClient(timeout=20.0) as client:
@@ -294,6 +316,14 @@ def _read_file(path: str) -> str | None:
         return Path(path).expanduser().read_text(encoding="utf-8").strip()
     except OSError:
         return None
+
+
+def has_token(store: Any, credential_id: str, owner: str) -> bool:
+    """Whether a connect for this credential has landed. With no owner named (a global credential
+    whose entry omits `owner`), whoever signs in becomes its sole owner, so any token counts."""
+    if owner:
+        return store.metadata(credential_id, owner) is not None
+    return bool(_sole_owner(store, credential_id))
 
 
 def _sole_owner(store: Any, credential_id: str) -> str:

@@ -130,6 +130,33 @@ their own end (`swarmkit_runtime.oauth.expiring_soon`: a week out, and a day out
 **nothing announces it yet**, so a scheduled run whose refresh token has lapsed fails with
 `ConsentRequired` at its start, and someone logs in again.
 
+## When nobody has connected yet
+
+A call whose OAuth credential has no stored token for its owner raises **`NotConnected`** (a
+`CredentialError`). A run with a person to ask doesn't fail on it: it asks that person to connect,
+the same way a `strict` call asks for approval (`design/details/connect-in-chat.md`).
+
+1. The runtime puts a **connect item** in the review inbox (`output.kind: connect`, with the
+   credential, its owner, the server's endpoint and the credential's `label`) and audits
+   `credential.connect_requested`.
+2. It waits inline for `approvals.inline_wait_seconds` (60 s by default). If a token appears in that
+   time — the person signed in through the chat's card or the Connections page — the call goes on
+   at once.
+3. Otherwise the run **parks**, like a `strict` call (`credential.connect_parked`). Over AG-UI the
+   run ends with an interrupt of `reason: "connect"`; its metadata names the credential, label and
+   endpoint (what `POST /api/oauth/login` takes) and never a token or the call's arguments.
+4. The answer is **connected** or **declined**. "Connected" is recorded as an approval and checked
+   against the token store first: answering it before the sign-in finished is a 409. "Declined" is
+   recorded as a rejection.
+5. On resume, connected makes the call; declined doesn't, and the agent is told in fixed words that
+   the person chose not to connect it and not to ask again in this run.
+
+A connect answer is never an approval: a `strict` call on that server is still asked about on its
+own. A run with no inbox to ask through fails with the old message, naming the credential.
+
+A server that can't start at boot because nobody has connected it stays configured: its tools are
+learned on the first call after connecting.
+
 ## Forgetting a token
 
 `DELETE /api/oauth/credentials/{credential_id}` removes the stored token for the caller as its owner

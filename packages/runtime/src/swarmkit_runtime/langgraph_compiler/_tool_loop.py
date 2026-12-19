@@ -23,7 +23,7 @@ from swarmkit_runtime.resolver import ResolvedAgent
 from swarmkit_runtime.telemetry import record_governance_decision
 
 from ._helpers import ToolCallResult, _extract_text, _progress, _truncate_result
-from ._parked import TurnParked
+from ._parked import TurnParked, waiting_for
 from ._prompts import _build_completion_request, _find_tasks_json, _looks_incomplete
 from ._sentinels import TaskStatus
 from ._skill_executor import DENIED_MARK, is_refusal
@@ -593,7 +593,8 @@ async def _handle_skill_tool_calls(  # noqa: PLR0912, PLR0915
             # Nobody answered inline and the run can park: hand the turn's place up to the loop,
             # which adds its messages, and to the node, which saves it and parks the run
             # (resumable-approvals.md §2). The calls before this one ran; the rest haven't.
-            _progress(f"  [{agent.id}] {block.tool_name} awaits approval ({pending.review_id})")
+            what = waiting_for(block.tool_name or "", pending.review_id)
+            _progress(f"  [{agent.id}] waiting for {what} ({pending.review_id})")
             raise TurnParked(
                 review_id=pending.review_id,
                 done=results,

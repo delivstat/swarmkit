@@ -258,8 +258,13 @@ async def ask_a_person(
     what the agent is told (a desktop's ``on_reject``); it may raise to stop the run.
     """
     resumed = _resumed_answer.get()
-    # Only the call the person answered may use the answer; anything else asks as usual.
-    if resumed is not None and resumed.output.get("tool") == call.tool_name:
+    # Only the call the person answered may use the answer; anything else asks as usual. A connect
+    # answer isn't an approval: it says an account is connected, not that this call may run.
+    if (
+        resumed is not None
+        and resumed.output.get("tool") == call.tool_name
+        and not is_connect_item(resumed)
+    ):
         _resumed_answer.set(None)  # one call, once
         granted, reason = answer_text(resumed)
         await _audit(
@@ -308,6 +313,90 @@ def _shown(arguments: Mapping[str, Any] | None) -> str:
     if len(text) <= _MAX_ARGUMENT_CHARS:
         return text
     return text[:_MAX_ARGUMENT_CHARS] + f"… ({len(text) - _MAX_ARGUMENT_CHARS} more characters)"
+
+
+# ---- connecting an account (design/details/connect-in-chat.md §1) ----
+
+#: ``output["kind"]`` of a review item that asks a person to connect an account, not to approve.
+CONNECT_KIND = "connect"
+
+
+def is_connect_item(item: ReviewItem) -> bool:
+    return item.output.get("kind") == CONNECT_KIND
+
+
+@dataclass(frozen=True)
+class ConnectRequest:
+    """A call that needs an account nobody has connected yet."""
+
+    call: ToolCallRequest
+    #: The workspace's credential name, and whose account it must be.
+    credential: str
+    owner: str
+    #: The server the login is for: what `POST /api/oauth/login` takes with the credential.
+    endpoint: str = ""
+    #: What a person reads: the credential's `label`, else its name.
+    label: str = ""
+
+
+def connect_answer_text(item: ReviewItem | None, label: str) -> tuple[bool, str]:
+    """``(connected, reason)`` for a connect item, in fixed words the agent can't mistake."""
+    if item is None or item.status == "pending":
+        return False, (
+            f"Not run. {label} isn't connected, and no one connected it in time. Say so, and "
+            "that the person can connect it from the chat and ask again."
+        )
+    if item.status == "approved":
+        return True, f"{label} is now connected."
+    who = item.resolved_by or "the person"
+    return False, (
+        f"Not run. {who} chose not to connect {label}. Carry on without it, and don't ask for it "
+        "again in this run."
+    )
+
+
+async def ask_to_connect(
+    approvals: ToolApprovals | None,
+    governance: GovernanceProvider | None,
+    request: ConnectRequest,
+    *,
+    connected_now: Callable[[], bool],
+    unavailable: str,
+) -> tuple[bool, str]:
+    """A call needs an account that isn't connected: ask a person to connect it, then go on.
+
+    Returns ``(connected, reason)``. ``connected_now`` says whether a token exists yet, so a
+    sign-in finished in another tab counts without anyone answering the item. With no inbox to ask
+    through (a CLI run, a trigger), the call fails with ``unavailable``, the message it failed with
+    before. A run that can park raises :class:`ApprovalPending` once the inline wait is over.
+    """
+    label = request.label or request.credential
+    resumed = _resumed_answer.get()
+    if (
+        resumed is not None
+        and is_connect_item(resumed)
+        and resumed.output.get("tool") == request.call.tool_name
+    ):
+        _resumed_answer.set(None)  # one call, once
+        connected, reason = connect_answer_text(resumed, label)
+        await _audit(
+            governance,
+            "credential.connect_resumed",
+            request.call.agent_id,
+            {
+                "credential": request.credential,
+                "review_id": resumed.id,
+                "connected": connected,
+                "resolved_by": resumed.resolved_by or "",
+            },
+        )
+        return connected, reason
+    approvals = approvals or current_approvals()
+    if not isinstance(approvals, InboxToolApprovals):
+        return False, unavailable
+    return await approvals.request_connect(
+        request, governance, connected_now=connected_now, unavailable=unavailable
+    )
 
 
 class InboxToolApprovals:
@@ -393,6 +482,86 @@ class InboxToolApprovals:
             raise ApprovalPending(item.id, call)
         _granted, reason = answer_text(None, waited_seconds=wait)
         return await self._finish(governance, call, item.id, False, "timeout", reason, "expired")
+
+    async def request_connect(
+        self,
+        request: ConnectRequest,
+        governance: GovernanceProvider | None,
+        *,
+        connected_now: Callable[[], bool],
+        unavailable: str,
+    ) -> tuple[bool, str]:
+        """Put a connect request in the inbox, wait inline, then park, as :meth:`request` does.
+
+        The item is a tool item (``provider`` is the call's), so the inbox, AG-UI's interrupts and
+        resuming all carry it; ``kind: connect`` tells them it's answered by connecting.
+        """
+        call = request.call
+        label = request.label or request.credential
+        run_id = call.run_id or current_run_id() or ""
+        target = f"{call.server_id}/{call.tool_name}"
+        item = ReviewItem(
+            id=f"connect-{uuid.uuid4().hex[:12]}",
+            topology_id=current_topology() or "",
+            agent_id=call.agent_id,
+            skill_id=call.skill_id or f"{call.provider}:{target}",
+            output={
+                "provider": call.provider,
+                "kind": CONNECT_KIND,
+                "server": call.server_id,
+                "tool": call.tool_name,
+                "arguments": _shown(call.arguments),
+                "run_id": run_id,
+                "credential": request.credential,
+                "owner": request.owner,
+                "endpoint": request.endpoint,
+                "label": label,
+            },
+            verdict={},
+            reason=f"{label} isn't connected. Agent '{call.agent_id}' needs it to call {target}.",
+            timestamp=datetime.now(tz=UTC),
+        )
+        payload: dict[str, object] = {
+            "credential": request.credential,
+            "server": call.server_id,
+            "tool": call.tool_name,
+            "review_id": item.id,
+            "run_id": run_id,
+        }
+        await _audit(governance, "credential.connect_requested", call.agent_id, payload)
+        self._queue.submit(item)
+
+        wait, park = self._wait_and_park()
+        start = self._clock()
+        while True:
+            current = self._queue.get(item.id)
+            if current is not None and current.status != "pending":
+                connected, reason = connect_answer_text(current, label)
+                await _audit(
+                    governance,
+                    "credential.connect_response",
+                    call.agent_id,
+                    {**payload, "connected": connected, "resolved_by": current.resolved_by or ""},
+                )
+                return connected, reason
+            if connected_now():
+                # Signed in elsewhere (the card's popup, the Connections page): that's the answer.
+                self._queue.resolve(item.id, "approved", "signed in")
+                await _audit(
+                    governance,
+                    "credential.connect_response",
+                    call.agent_id,
+                    {**payload, "connected": True, "resolved_by": request.owner},
+                )
+                return True, f"{label} is now connected."
+            if self._clock() - start >= wait:
+                break
+            await self._sleep(self._poll)
+        if park and _parking.get():
+            await _audit(governance, "credential.connect_parked", call.agent_id, payload)
+            raise ApprovalPending(item.id, call)
+        _connected, reason = connect_answer_text(None, label)
+        return False, f"{reason} ({unavailable})"
 
     async def _finish(
         self,

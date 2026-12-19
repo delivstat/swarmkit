@@ -22,8 +22,10 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
+from swarmkit_runtime.credentials._service import has_token
 from swarmkit_runtime.governance import AuditEvent
 from swarmkit_runtime.governance._approval import ApprovalPolicy, GateStatus, evaluate
+from swarmkit_runtime.mcp._approvals import is_connect_item
 from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 from swarmkit_runtime.review._multiparty import collect_resolutions, membership_error
 from swarmkit_runtime.server._helpers import _asserted_actor, _get_runtime
@@ -71,6 +73,28 @@ _KINDS = {
     "harness-input": "input",
     "multi-party-approval": "role_task",
 }
+
+
+def _check_connect_answer(request: Request, item: ReviewItem, action: ReviewAction) -> None:
+    """A connect item is answered by connecting (connect-in-chat.md §1). "Connected" is checked,
+    not trusted: a person who closed the popup early gets a 409 and can try again. Declining is
+    always allowed; a change request means nothing here."""
+    if action == "request_changes":
+        raise HTTPException(
+            status_code=422, detail="a connect request is answered connected or declined"
+        )
+    if action != "approve":
+        return
+    credential = str(item.output.get("credential") or "")
+    owner = str(item.output.get("owner") or "")
+    service = getattr(getattr(request.app.state, "runtime", None), "_credential_service", None)
+    store = getattr(service, "token_store", None)
+    if store is None or not has_token(store, credential, owner):
+        label = item.output.get("label") or credential
+        raise HTTPException(
+            status_code=409,
+            detail=f"{label} isn't connected yet: sign in first, then answer connected",
+        )
 
 
 def _resolver(request: Any, item_id: str) -> str:
@@ -433,6 +457,8 @@ async def answer_review_item(
     answer differently from the portal (invariant 9). ``resume=False`` lets a caller answering
     several items continue the run once, after the last.
     """
+    if is_connect_item(item):
+        _check_connect_answer(request, item, action)
     if action == "request_changes":
         _not_a_role_task(item, "request changes on")
         if not comment.strip():
