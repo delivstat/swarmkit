@@ -60,7 +60,11 @@ def _parse_server_config(workspace: Any) -> ServerCfg:
         ),
         a2a_identity=identity,
         public_url=str(getattr(server_raw, "public_url", None) or "").rstrip("/"),
-        trusted_proxies=tuple(str(p) for p in (getattr(server_raw, "trusted_proxies", None) or [])),
+        trusted_proxies=tuple(
+            # Each entry is a generated `RootModel[str]`: its value, not its repr (#1236).
+            str(getattr(p, "root", p))
+            for p in (getattr(server_raw, "trusted_proxies", None) or [])
+        ),
     )
 
 
