@@ -296,3 +296,42 @@ async def test_a_create_event_names_the_new_desktop_from_the_result() -> None:
     (event,) = governance.events
     assert event.event_type == "desktop.create"
     assert event.payload["desktop_id"] == "desk-12345678"
+
+
+@pytest.mark.asyncio
+async def test_the_same_desktop_call_twice_reaches_the_desktop_twice(tmp_path: Path) -> None:
+    """#1262: a desktop call is never served from the run's result cache. The same screenshot or
+    click twice is two different things on a changing screen, and each is an audited action."""
+    cache: dict[str, Any] = {}
+    calls: list[str] = []
+
+    class _Caching(_DesktopServer):
+        def get_cached_result(self, server_id: str, tool: str, arguments: Any) -> Any:
+            return cache.get(json.dumps([tool, arguments], sort_keys=True))
+
+        def cache_result(self, server_id: str, tool: str, arguments: Any, result: str) -> None:
+            cache[json.dumps([tool, arguments], sort_keys=True)] = result
+
+        async def call_tool(self, server_id: str, tool_name: str, arguments: Any) -> Any:
+            calls.append(tool_name)
+            return await super().call_tool(server_id, tool_name, arguments)
+
+    manager = _Caching(_workspace(tmp_path))
+    governance = _Recorder()
+    token = set_current_run_id("run-8")
+    try:
+        outs = [
+            await _execute_mcp_tool(
+                _skill(),
+                input_text=json.dumps({"desktop_id": "desk-0a1b2c3d", "x": 10, "y": 20}),
+                mcp_manager=manager,  # type: ignore[arg-type]
+                governance=governance,  # type: ignore[arg-type]
+                agent_id="clicker",
+            )
+            for _ in range(2)
+        ]
+    finally:
+        reset_current_run_id(token)
+    assert calls == ["desktop_click", "desktop_click"]
+    assert all(isinstance(out, tuple) for out in outs)  # both carry their screenshot
+    assert len([e for e in governance.events if e.event_type == "desktop.click"]) == 2

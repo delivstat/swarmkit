@@ -457,7 +457,9 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         "connections_list",
     )
     tool_lower = tool_name.lower()
-    cacheable = not any(sig in tool_lower for sig in _nocache_signals)
+    # A desktop's state is the screen: the same screenshot or click twice is two different calls
+    # (#1262), and each is audited as an action.
+    cacheable = not desktop and not any(sig in tool_lower for sig in _nocache_signals)
 
     if cacheable:
         cached = mcp_manager.get_cached_result(server_id, tool_name, arguments)
