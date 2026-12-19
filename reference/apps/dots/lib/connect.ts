@@ -18,8 +18,15 @@ export interface ConnectRequest {
 	credential: string;
 	/** What a person reads: the credential's label, else its name. */
 	label: string;
-	/** The server to sign in to: what serve's login takes with the credential. */
+	/**
+	 * `oauth`: sign in in a popup. `stored`: enter a key or app password on the card, which goes
+	 * to serve's encrypted store and never into the chat (connect-in-chat.md §5).
+	 */
+	kind: "oauth" | "stored";
+	/** For `oauth`: the server to sign in to, what serve's login takes with the credential. */
 	endpoint: string;
+	/** For `stored`: where to find the secret, from the workspace's declaration. */
+	hint: string;
 	message: string;
 }
 
@@ -31,15 +38,36 @@ export function connectRequestOf(i: Interrupt): ConnectRequest | undefined {
 	const m = i.metadata ?? {};
 	const credential = typeof m.credential === "string" ? m.credential : "";
 	const endpoint = typeof m.endpoint === "string" ? m.endpoint : "";
-	if (!CREDENTIAL.test(credential) || !isHttpUrl(endpoint)) return undefined;
+	const kind = m.kind === "stored" ? "stored" : "oauth";
+	if (!CREDENTIAL.test(credential)) return undefined;
+	// A sign-in needs somewhere to sign in to; a stored secret goes to serve, never to a URL.
+	if (kind === "oauth" && !isHttpUrl(endpoint)) return undefined;
 	const label = typeof m.label === "string" && m.label ? m.label : credential;
 	return {
 		id: i.id,
 		credential,
 		label,
-		endpoint,
+		kind,
+		endpoint: kind === "oauth" ? endpoint : "",
+		hint: kind === "stored" && typeof m.hint === "string" ? m.hint : "",
 		message: i.message ?? `${label} isn't connected.`,
 	};
+}
+
+/** The longest secret dots will pass on; serve refuses longer ones too. */
+export const MAX_SECRET_LENGTH = 8192;
+
+/** Is this a credential name dots will put in a URL path? */
+export function isCredentialName(value: string): boolean {
+	return CREDENTIAL.test(value);
+}
+
+/** The body dots sends to serve's secret route, or an error naming what's wrong. */
+export function secretBody(body: unknown): { secret: string } | { error: string } {
+	const secret = (body as { secret?: unknown } | null)?.secret;
+	if (typeof secret !== "string" || !secret.trim()) return { error: "empty_secret" };
+	if (secret.length > MAX_SECRET_LENGTH) return { error: "secret_too_long" };
+	return { secret };
 }
 
 export function isHttpUrl(value: string): boolean {

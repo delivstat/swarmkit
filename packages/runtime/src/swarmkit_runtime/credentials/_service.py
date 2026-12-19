@@ -27,6 +27,7 @@ logger = logging.getLogger("swarmkit.credentials")
 __all__ = [
     "GLOBAL",
     "PER_USER",
+    "STORED",
     "ConsentRequired",
     "CredentialError",
     "CredentialService",
@@ -41,6 +42,14 @@ _CLOUD_SOURCES = frozenset(
     {"hashicorp-vault", "aws-secrets-manager", "gcp-secret-manager", "azure-key-vault", "plugin"}
 )
 
+#: A secret a person enters once (an API key, an app password), kept encrypted per owner in the
+#: same store as OAuth tokens (connect-in-chat.md §5).
+STORED = "stored"
+#: The `provider` its row is stored under, so `/api/oauth/credentials` can tell it from a token.
+STORED_PROVIDER = "stored"
+#: The longest secret accepted: far more than any key, and a bound on what a request can store.
+MAX_SECRET_LENGTH = 8192
+
 #: The two kinds of connection (`per-caller-credential-delegation.md`). `global` is the default
 #: because `serve` may run with `auth: none`, the CLI has no caller and a trigger has no human —
 #: a per-user default would make the common deployment un-runnable. The direction that needs a
@@ -52,7 +61,7 @@ PER_USER = "per-user"
 #: for everyone, so neither can be per-user however the workspace is written. This is a property of
 #: the provider rather than a hard-coded list at the call site, so a future vault provider with a
 #: per-owner path template becomes per-user capable without touching the resolver.
-_PER_USER_SOURCES = frozenset({"oauth"})
+_PER_USER_SOURCES = frozenset({"oauth", STORED})
 
 
 def supports_per_user(source: str) -> bool:
@@ -76,12 +85,16 @@ class NotConnected(CredentialError):
     has a person to ask parks on it instead, and shows a connect card (connect-in-chat.md §1).
     """
 
-    def __init__(self, message: str, *, credential: str, owner: str, endpoint: str = "") -> None:
+    def __init__(
+        self, message: str, *, credential: str, owner: str, endpoint: str = "", via: str = "oauth"
+    ) -> None:
         super().__init__(message)
         self.credential = credential
         self.owner = owner
         #: The server the login is for (`config.endpoint`); not a secret.
         self.endpoint = endpoint
+        #: How a person connects it: `oauth` (sign in) or `stored` (enter a secret).
+        self.via = via
 
 
 class CredentialService:
@@ -170,6 +183,8 @@ class CredentialService:
             return self._require(name, _read_file(str(config.get("path", ""))), source)
         if source == "oauth":
             return await self._resolve_oauth(name, config, identity)
+        if source == STORED:
+            return self._resolve_stored(name, config, identity)
         if source in _CLOUD_SOURCES:
             msg = (
                 f"credential {name!r} uses source {source!r}, which needs a SecretsProvider "
@@ -199,6 +214,8 @@ class CredentialService:
             return self._require(name, os.environ.get(str(config.get("env", ""))), source)
         if source == "file":
             return self._require(name, _read_file(str(config.get("path", ""))), source)
+        if source == STORED:
+            return self._resolve_stored(name, config, identity_of(entry))
         msg = f"credential {name!r} cannot be resolved synchronously from source {source!r}."
         raise CredentialError(msg)
 
@@ -232,6 +249,51 @@ class CredentialService:
             msg = f"credential {name!r} resolved to an empty token after refresh."
             raise CredentialError(msg)
         return str(token)
+
+    def _resolve_stored(self, name: str, config: dict[str, Any], identity: str) -> str:
+        """The secret a person entered for this credential, for the owner a call resolves to."""
+        owner = self._owner_for(name, config, identity)
+        secret = self.token_store.access_token(name, owner) if owner else None
+        if not secret:
+            raise NotConnected(
+                self._no_token_message(name, owner, identity),
+                credential=name,
+                owner=owner,
+                via=STORED,
+            )
+        return str(secret)
+
+    def store_secret(self, name: str, secret: str, *, requester: str) -> str:
+        """Keep a secret a person entered for a `stored` credential; return whose it now is.
+
+        The owner follows the sign-in's rule: a `per-user` credential is the requester's own; a
+        `global` one is its `config.owner`, else the requester's, who becomes its sole owner. The
+        secret is encrypted with the OAuth key and never returned by anything.
+        """
+        entry = self.entry(name)
+        if str(entry.get("source", "")) != STORED:
+            msg = f"credential {name!r} isn't `source: stored`, so it doesn't take a secret."
+            raise CredentialError(msg)
+        value = secret.strip()
+        if not value or len(value) > MAX_SECRET_LENGTH:
+            msg = f"a secret is 1 to {MAX_SECRET_LENGTH} characters."
+            raise CredentialError(msg)
+        config = entry.get("config") or {}
+        if identity_of(entry) == PER_USER:
+            owner = requester
+        else:
+            owner = str(config.get("owner", "")) or requester
+        if not owner:
+            msg = f"credential {name!r} needs a signed-in person to store it for."
+            raise CredentialError(msg)
+        self.token_store.save(
+            credential_id=name,
+            owner=owner,
+            provider=STORED_PROVIDER,
+            endpoint="",
+            token_response={"access_token": value},
+        )
+        return owner
 
     def _owner_for(self, name: str, config: dict[str, Any], identity: str) -> str:
         """Whose token this resolution may use.
@@ -333,7 +395,7 @@ class CredentialService:
         entry = self.entry(name)
         source = str(entry.get("source", ""))
         config = entry.get("config") or {}
-        if source == "oauth":
+        if source in ("oauth", STORED):
             try:
                 owner = self._owner_for(name, config, identity_of(entry))
             except CredentialError:

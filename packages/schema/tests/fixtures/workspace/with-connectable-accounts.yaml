@@ -17,6 +17,13 @@ credentials:
     category: [mail, calendar]
     config:
       endpoint: https://outlook.example.com/mcp
+  fastmail:
+    source: stored
+    identity: per-user
+    label: Fastmail
+    category: mail
+    config:
+      hint: An app password from Settings, Privacy & Security, Manage app passwords.
   build-token:
     source: env
     config:

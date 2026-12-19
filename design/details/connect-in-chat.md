@@ -202,10 +202,14 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    profile `outlook`) and a Mail Dot that asks "Gmail or Outlook?" only when it has to. Found and
    fixed on their own: OAuth discovery missed RFC 9728's path-specific metadata, which is all
    Google's servers publish (#1242), and AG-UI sent progress lines as the answer's text (#1244).
-4. **Secrets:**
-   - the `stored` source;
-   - the secret card;
-   - the pasted-key check.
+4. **Secrets (done, runtime 1.290.0, schema 1.64.0):**
+   - the `stored` source, kept in the OAuth token store (provider `stored`), so `per-user`,
+     forgetting and the inbox's `connected` check work unchanged; `PUT /api/connect/{credential}/secret`,
+     `run` tier like disconnecting, audited as `credential.secret_stored` without the value;
+   - the secret card: the interrupt carries `kind: "stored"` and the workspace's `config.hint`;
+   - the pasted-key check. **Found:** AG-UI's client refuses any run while an interrupt is pending,
+     first thing in `runAgent`, so a middleware never sees a message typed while a card is open.
+     dots checks in an `HttpAgent` subclass instead. Typing anything else then fails (#1248).
 5. **More than one person:**
    - dots' JWT and JWKS;
    - `auth: jwt`;

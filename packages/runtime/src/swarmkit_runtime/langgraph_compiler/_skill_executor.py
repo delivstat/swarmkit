@@ -639,9 +639,12 @@ async def _ask_to_connect(
     """Ask a person to connect the account a call needs; ``(connected, reason)``."""
     service: Any = getattr(mcp_manager, "_credential_service", None)
     label = missing.credential
+    hint = ""
     if service is not None:
         try:
-            label = str(service.entry(missing.credential).get("label") or label)
+            entry = service.entry(missing.credential)
+            label = str(entry.get("label") or label)
+            hint = str((entry.get("config") or {}).get("hint") or "")
         except Exception:  # an undeclared credential can't be connected anyway; keep the name
             label = missing.credential
 
@@ -662,6 +665,8 @@ async def _ask_to_connect(
         owner=missing.owner,
         endpoint=missing.endpoint,
         label=label,
+        via=missing.via,
+        hint=hint,
     )
     return await ask_to_connect(
         None, governance, request, connected_now=connected_now, unavailable=str(missing)

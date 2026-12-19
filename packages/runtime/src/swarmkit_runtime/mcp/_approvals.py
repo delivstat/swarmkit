@@ -340,6 +340,10 @@ class ConnectRequest:
     endpoint: str = ""
     #: What a person reads: the credential's `label`, else its name.
     label: str = ""
+    #: How a person connects it: `oauth` (sign in) or `stored` (enter a secret on the card).
+    via: str = "oauth"
+    #: For `stored`: where to find the secret (`config.hint`), from the workspace, not the model.
+    hint: str = ""
 
 
 def connect_answer_text(item: ReviewItem | None, label: str) -> tuple[bool, str]:
@@ -526,6 +530,8 @@ class InboxToolApprovals:
                 "owner": request.owner,
                 "endpoint": request.endpoint,
                 "label": label,
+                "via": request.via,
+                "hint": request.hint,
             },
             verdict={},
             reason=f"{label} isn't connected. Agent '{call.agent_id}' needs it to call {target}.",

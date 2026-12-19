@@ -307,7 +307,10 @@ export interface CredentialValue {
      * Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's
      * token store: the value is obtained by logging in once from the portal or CLI, and
      * refreshed automatically at the point of use — see design/details/mcp-oauth.md and
-     * credential-service.md.
+     * credential-service.md. `stored` is a secret (an API key, an app password) a person enters
+     * once, from the chat's card or `PUT /api/connect/{credential}/secret`; kept encrypted in
+     * the same store as OAuth tokens, per owner, so it works with `identity: per-user`.
+     * `config.hint` tells the person where to find it. See design/details/connect-in-chat.md §5.
      */
     source: Source;
 }
@@ -336,9 +339,12 @@ export type IdentityEnum = "global" | "per-user";
  * Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's
  * token store: the value is obtained by logging in once from the portal or CLI, and
  * refreshed automatically at the point of use — see design/details/mcp-oauth.md and
- * credential-service.md.
+ * credential-service.md. `stored` is a secret (an API key, an app password) a person enters
+ * once, from the chat's card or `PUT /api/connect/{credential}/secret`; kept encrypted in
+ * the same store as OAuth tokens, per owner, so it works with `identity: per-user`.
+ * `config.hint` tells the person where to find it. See design/details/connect-in-chat.md §5.
  */
-export type Source = "env" | "file" | "oauth" | "hashicorp-vault" | "aws-secrets-manager" | "gcp-secret-manager" | "azure-key-vault" | "plugin";
+export type Source = "env" | "file" | "oauth" | "stored" | "hashicorp-vault" | "aws-secrets-manager" | "gcp-secret-manager" | "azure-key-vault" | "plugin";
 
 /**
  * Disposable desktops agents may create, operate and destroy through `swarmkit

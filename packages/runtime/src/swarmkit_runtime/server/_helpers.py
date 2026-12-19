@@ -192,6 +192,10 @@ def _required_action(method: str, path: str) -> str | None:  # noqa: PLR0911
     # and requiring admin would mean nobody could disconnect the account they connected.
     if method.upper() == "DELETE" and path.startswith("/api/oauth/credentials/"):
         return "run"
+    # Storing a secret for your own account (connect-in-chat.md §5) is the same kind of act as
+    # disconnecting it: the owner is derived from the caller, so it can't touch anyone else's.
+    if method.upper() == "PUT" and path.startswith("/api/connect/") and path.endswith("/secret"):
+        return "run"
     if method.upper() == "GET":
         return "read"
     # A capture preview is a POST only to carry its selection; it reads runs and writes nothing.

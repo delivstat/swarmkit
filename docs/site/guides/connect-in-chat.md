@@ -6,7 +6,7 @@ The dots reference app does exactly this (`reference/apps/dots`, design `design/
 
 <video controls muted playsinline width="100%" src="../../img/dots/connect-in-chat.mp4"></video>
 
-*The Mail Dot is offered Gmail and Outlook, so it asks which; decline once, then sign in to Outlook, and the same run carries on; the next "check my mail" goes straight to Outlook. Real serve, its real connections server, and two fake providers that do real OAuth (PKCE, a consent page, a token only each accepts); the agent's moves are scripted, so the recording needs no model.*
+*The Mail Dot is offered Gmail, Outlook and Work mail, so it asks which; decline once, then sign in to Outlook, and the same run carries on; the next "check my mail" goes straight to Outlook. Then Work mail, which takes an app password: pasted into the chat, it's held rather than sent and saved from the notice instead; disconnected and connected again from the card's own field. Real serve, its real connections server, and fake providers that do real OAuth (PKCE, a consent page, a token only each accepts) or take one app password; the agent's moves are scripted, so the recording needs no model.*
 
 ## How the pieces fit
 
@@ -99,13 +99,33 @@ dots does this in `app/api/connect/login/route.ts` and `app/auth/mcp/callback/ro
 - **Resume the run** with the AG-UI resume entry `{interruptId, status: "resolved", payload: {"action": "connected"}}`. serve checks a token really is stored: answering `connected` before signing in gets a 409.
 - **"Not now"** resumes with `{"action": "declined"}`. The agent is told the person chose not to connect, and not to ask again in this run.
 
+## A key or app password
+
+A provider with no OAuth is declared `source: stored`, with a `config.hint` saying where to find the
+key ([Connections](../reference/connections.md#a-key-or-app-password-instead-of-a-sign-in)). Its
+interrupt has `metadata.kind: "stored"`, the `hint`, and no `endpoint`.
+
+- **Show a password field, not a sign-in button.** `type="password"`, `autocomplete="off"`, cleared
+  once sent. The card's text comes from the interrupt (label, hint), which serve fills from the
+  workspace, never from the model.
+- **Send it to serve, never to the run:** `PUT /api/connect/{credential}/secret` with
+  `{"secret": "…"}`, through your server as with the login. Then resume with
+  `{"action": "connected"}`; serve checks the secret is stored, as it checks a token.
+- **Catch a key typed into the chat.** People paste keys where they type. Before a message leaves the
+  browser, check it for the shapes you can recognise (`sk-…`, `ghp_…`, `xox…`, `AKIA…`, a JWT, a
+  private key, or a whole message that's one long mixed token) and hold it: don't send it, take it
+  out of the conversation, and offer to save it on the open card, send it anyway, or discard it.
+  This catches mistakes; it can't recognise a plain password. dots does it in `lib/secret-guard.ts`
+  as an `HttpAgent` subclass, because AG-UI's client refuses any new run while a card is open
+  (#1248), before a middleware would see it.
+
 ## Checking it
 
-- **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with two fake providers in place of Gmail and Outlook and a scripted Mail Dot. `reference/apps/dots/scripts/connect-flow.mjs` checks it asks which account, declines once, signs in to Outlook, checks the same run reads the mail and that the next request doesn't ask again, and scans every response the browser received for the providers' tokens.
+- **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with two fake providers in place of Gmail and Outlook and a scripted Mail Dot. `reference/apps/dots/scripts/connect-flow.mjs` checks it asks which account, declines once, signs in to Outlook, checks the same run reads the mail and that the next request doesn't ask again, and scans every response the browser received for the providers' tokens. Then Work mail: the app password pasted into the chat is held and saved from the notice; disconnected, it's connected again from the card's field; and the password was sent only to `PUT /api/connect/work-mail/secret`, twice, and never came back in any response.
 - **Untrusted forwarded headers:** a login from a peer not in `trusted_proxies` gets serve's own address as its redirect URI, whatever headers it sends.
 
 ## Limits
 
-- **OAuth only, for now.** Services that use an API key or password get a password-style card in a later step.
+- **Typing while a card is open fails** (#1248): AG-UI's client refuses a new run until the card is answered. A pasted key is still held; any other message isn't sent.
 - **One person.** In single-person mode the token belongs to whoever signs in; per-person accounts come with signed-in identities (design slice 5).
 - **Real Gmail and Outlook sign-ins** need your own Google and Microsoft accounts and an OAuth client for Google; the demo uses fake providers.

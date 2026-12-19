@@ -1,7 +1,12 @@
-// The connect card's flow test (design/details/connect-in-chat.md, slices 2 and 3). The Mail Dot is
-// offered Gmail and Outlook with neither connected, so it asks which; the chat then shows a card
-// for the one named, "Not now" tells the agent to carry on without it, "Sign in" connects it in a
-// popup and the same run carries on by itself, and the next "check my mail" doesn't ask again.
+// The connect card's flow test (design/details/connect-in-chat.md, slices 2 to 4). The Mail Dot is
+// offered Gmail, Outlook and Work mail with none connected, so it asks which; the chat then shows a
+// card for the one named, "Not now" tells the agent to carry on without it, "Sign in" connects it
+// in a popup and the same run carries on by itself, and the next "check my mail" doesn't ask again.
+//
+// Then Work mail, which takes an app password rather than a sign-in (§5): pasted into the chat by
+// mistake, dots holds it and offers to save it instead; saved, the run carries on. Connected again
+// by typing it into the card's own field. The password must reach only the secret route: never a
+// run, a message or any response.
 //
 // Prereqs:
 //   uv run python packages/runtime/demos/dots_connect_serve.py --port 8199
@@ -62,8 +67,11 @@ const ctx = await browser.newContext({
 	...(VIDEO ? { recordVideo: { dir: VIDEO, size: SIZE } } : {}),
 });
 await ctx.addCookies([cookie]);
-// Every response the browser got, page and popup, to check no token ever reached it.
+// Every response the browser got, page and popup, to check no token ever reached it; and every
+// request it sent, to check where the app password went.
 const seen = [];
+const sent = [];
+ctx.on("request", (r) => sent.push({ url: r.url(), method: r.method(), body: r.postData() ?? "" }));
 ctx.on("response", async (r) => {
 	const type = r.headers()["content-type"] ?? "";
 	if (/json|html|text|event-stream/.test(type)) seen.push(await r.text().catch(() => ""));
@@ -80,7 +88,7 @@ async function shot(name, target = page) {
 	if (!SHOTS) return;
 	await mkdir(SHOTS, { recursive: true });
 	n += 1;
-	await target.screenshot({ path: `${SHOTS}/connect-0${n}-${name}.png` });
+	await target.screenshot({ path: `${SHOTS}/connect-${String(n).padStart(2, "0")}-${name}.png` });
 }
 
 async function step(name, fn) {
@@ -112,10 +120,10 @@ await step("open the Mail Dot", async () => {
 	await beat(1200);
 });
 
-await step("ask for mail: with two accounts offered, it asks which", async () => {
+await step("ask for mail: with three accounts offered, it asks which", async () => {
 	await ask("Check my mail");
 	await page
-		.getByText("Which mail do you use: Gmail or Outlook?")
+		.getByText("Which mail do you use: Gmail, Outlook or Work mail?")
 		.first()
 		.waitFor({ timeout: 90_000 });
 	if (await card.count()) throw new Error("a card appeared before choosing");
@@ -193,6 +201,92 @@ await step("serve holds the token; dots never saw it", async () => {
 	const leaked = issued.filter((t) => seen.some((body) => body.includes(t)));
 	if (leaked.length) throw new Error(`${leaked.length} token(s) reached the browser`);
 	console.log(`     ${seen.length} responses checked: no token among them`);
+});
+
+// The demo value dots_connect_serve.py's Work mail inbox accepts.
+const APP_PASSWORD = "wm-App7Qx2Lm9Rt4Vw8Ky3Zp6";
+const WORK_ANSWER = "2 unread: Priya: Q3 report draft";
+const held = page.getByTestId("held-message");
+
+async function answers() {
+	return page.getByText(WORK_ANSWER).count();
+}
+
+await step("name Work mail: its card asks for an app password, not a sign-in", async () => {
+	await ask("Work mail");
+	await card.waitFor({ timeout: 90_000 });
+	if ((await card.getAttribute("data-kind")) !== "stored") throw new Error("not a stored card");
+	await card.getByText("Connect Work mail to continue").waitFor();
+	await card.getByText("under Security, App passwords").waitFor();
+	if (await card.getByRole("button", { name: /Sign in/ }).count())
+		throw new Error("a sign-in button on a stored card");
+	await shot("secret-card");
+	await beat(2500);
+});
+
+await step("paste the app password into the chat: dots holds it", async () => {
+	const runs = sent.filter((r) => r.url.includes("/api/ag-ui")).length;
+	await ask(APP_PASSWORD);
+	await held.waitFor({ timeout: 30_000 });
+	await held.getByText("looks like a key or password, so it wasn't sent").waitFor();
+	await page.waitForTimeout(300);
+	if (sent.filter((r) => r.url.includes("/api/ag-ui")).length !== runs)
+		throw new Error("the held message started a run");
+	if ((await page.locator("body").innerText()).includes(APP_PASSWORD))
+		throw new Error("the password is still on the page");
+	await shot("held");
+	await beat(3000);
+});
+
+await step("save it as the Work mail key: the same run carries on", async () => {
+	const before = await answers();
+	await held.getByRole("button", { name: "Save as the Work mail key" }).click();
+	await page.waitForFunction(
+		([sel, n]) => document.body.innerText.split(sel).length - 1 > n,
+		[WORK_ANSWER, before],
+		{ timeout: 60_000 },
+	);
+	if (await card.count()) throw new Error("the card stayed after saving");
+	if (await held.count()) throw new Error("the notice stayed after saving");
+	await shot("secret-answered");
+	await beat(3000);
+});
+
+await step("disconnect it, then connect with the card's own field", async () => {
+	const gone = await fetch(`${SERVE}/api/oauth/credentials/work-mail`, { method: "DELETE" });
+	if (!gone.ok) throw new Error(`disconnect: HTTP ${gone.status}`);
+	await ask("Work mail");
+	await card.waitFor({ timeout: 90_000 });
+	const field = card.getByLabel("Work mail key or app password");
+	if ((await field.getAttribute("type")) !== "password") throw new Error("the field isn't masked");
+	if (VIDEO) await field.pressSequentially(APP_PASSWORD, { delay: 40 });
+	else await field.fill(APP_PASSWORD);
+	await beat(800);
+	const before = await answers();
+	await card.getByRole("button", { name: "Save and continue" }).click();
+	await page.waitForFunction(
+		([sel, n]) => document.body.innerText.split(sel).length - 1 > n,
+		[WORK_ANSWER, before],
+		{ timeout: 60_000 },
+	);
+	if (await card.count()) throw new Error("the card stayed after saving");
+	await shot("secret-field-answered");
+	await beat(3000);
+});
+
+await step("the app password went only to the secret route, and nothing returned it", async () => {
+	const carried = sent.filter((r) => r.body.includes(APP_PASSWORD));
+	const routes = [...new Set(carried.map((r) => `${r.method} ${new URL(r.url).pathname}`))];
+	if (routes.length !== 1 || routes[0] !== "PUT /api/connect/work-mail/secret")
+		throw new Error(`the password was sent to: ${routes.join(", ") || "nowhere"}`);
+	if (carried.length !== 2) throw new Error(`sent ${carried.length} times, expected 2`);
+	if (seen.some((body) => body.includes(APP_PASSWORD)))
+		throw new Error("a response carried the password");
+	const listed = await (await fetch(`${SERVE}/api/oauth/credentials`)).json();
+	const work = (listed.credentials ?? []).find((c) => c.credential_id === "work-mail");
+	if (!work) throw new Error("serve holds no Work mail secret");
+	if (JSON.stringify(listed).includes(APP_PASSWORD)) throw new Error("serve's listing has it");
+	console.log(`     ${sent.length} requests and ${seen.length} responses checked`);
 });
 
 const video = page.video();

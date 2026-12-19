@@ -1,6 +1,6 @@
-"""Serve dots' demo workspace with Gmail and Outlook offered and unconnected, for the Mail Dot.
+"""Serve dots' demo workspace with Gmail, Outlook and Work mail unconnected, for the Mail Dot.
 
-`design/details/connect-in-chat.md` slices 2 and 3. Starts:
+`design/details/connect-in-chat.md` slices 2 to 4. Starts:
 
 - two fake mail providers (`fixtures/fake_oauth_mail.py`), one standing in for Gmail
   (`search_threads`) and one for Outlook (`list-mail-messages`): real OAuth (metadata, dynamic
@@ -11,6 +11,9 @@
   changed: the Mail Dot, its skills, `swarmkit connections-server` and the labels are the
   workspace's own. Its `server.trusted_proxies` includes loopback, so dots running on this machine
   is the proxy whose forwarded address builds the sign-in's redirect URI.
+- a third account, **Work mail**, added to that copy only: a self-hosted mail server that takes an
+  app password (`source: stored`), not a sign-in. Its fake inbox accepts `APP_PASSWORD`, which a
+  person types on the chat's card. dots' own workspace doesn't declare it.
 
 The Mail Dot's model is scripted (no paid calls), following its prompt: list the mail accounts;
 ask "Gmail or Outlook?" when neither is connected; use the one named, or the one connected.
@@ -24,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import shutil
 import socket
@@ -48,7 +52,46 @@ GMAIL = "https://gmailmcp.googleapis.com/mcp/v1"
 CALENDAR = "https://calendarmcp.googleapis.com/mcp/v1"
 OUTLOOK = "${OUTLOOK_MCP_URL:-http://ms365:3000/mcp}"
 #: Each mail account's skill, by credential.
-MAIL_SKILL = {"gmail": "gmail-search-threads", "outlook": "outlook-list-mail"}
+MAIL_SKILL = {
+    "gmail": "gmail-search-threads",
+    "outlook": "outlook-list-mail",
+    "work-mail": "work-mail-list",
+}
+#: The app password Work mail's fake inbox accepts. A demo value, typed on the card in the flow.
+APP_PASSWORD = "wm-App7Qx2Lm9Rt4Vw8Ky3Zp6"  # pragma: allowlist secret
+
+#: Work mail, added to the copy: a credential, a server and a skill (connect-in-chat.md §5).
+WORK_MAIL_CREDENTIAL = """  work-mail:
+    source: stored
+    label: Work mail
+    category: mail
+    config:
+      hint: An app password from your mail server's settings, under Security, App passwords.
+"""
+WORK_MAIL_SERVER = """  - id: work-mail
+    transport: http
+    endpoint: {endpoint}
+    credentials_ref: work-mail
+    permission: readonly
+"""
+WORK_MAIL_SKILL = """apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: work-mail-list
+  name: Work mail
+  description: "List unread mail in the person's work mailbox."
+category: capability
+implementation:
+  type: mcp_tool
+  server: work-mail
+  tool: list_mail
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0
+"""
 
 
 def _free_port() -> int:
@@ -106,7 +149,8 @@ class MailMoves:
     async def complete(self, request: Any) -> CompletionResponse:
         last = request.messages[-1]
         if getattr(last, "role", "") == "user" and isinstance(last.content, str):
-            named = [c for c in MAIL_SKILL if c in last.content.lower()]
+            said = last.content.lower().replace(" ", "-")
+            named = [c for c in MAIL_SKILL if c in said]
             if named:  # "Outlook": the answer to "which one?"
                 return _call(MAIL_SKILL[named[0]], {})
             return _call("connections-list", {"category": "mail"})
@@ -119,14 +163,15 @@ class MailMoves:
             connected = [r for r in rows if r.get("connected")]
             if len(connected) == 1:
                 return _call(MAIL_SKILL[connected[0]["credential"]], {})
-            names = " or ".join(r["label"] for r in rows)
+            labels = [r["label"] for r in rows]
+            names = ", ".join(labels[:-1]) + f" or {labels[-1]}" if len(labels) > 1 else labels[0]
             return _say(f"Which mail do you use: {names}?")
         return _say(f"Here's your mail. {said}")
 
 
-def prepare(root: Path, gmail: str, outlook: str) -> None:
-    """dots' demo workspace, with its Gmail and Outlook pointed at the fake providers and the Mail
-    Dot's model scripted."""
+def prepare(root: Path, gmail: str, outlook: str, work_mail: str) -> None:
+    """dots' demo workspace, with its Gmail and Outlook pointed at the fake providers, Work mail
+    added, and the Mail Dot's model scripted."""
     shutil.copytree(WORKSPACE, root, dirs_exist_ok=True)
     workspace = root / "workspace.yaml"
     text = workspace.read_text(encoding="utf-8")
@@ -136,7 +181,16 @@ def prepare(root: Path, gmail: str, outlook: str) -> None:
         text = text.replace(real, fake)
     if "trusted_proxies" not in text:
         raise SystemExit("dots' demo workspace no longer trusts loopback; update prepare()")
+    for anchor, block in (
+        ("\ncredentials:\n", WORK_MAIL_CREDENTIAL),
+        ("\nmcp_servers:\n", WORK_MAIL_SERVER.format(endpoint=work_mail)),
+    ):
+        if anchor not in text:
+            msg = f"dots' demo workspace has no {anchor.strip()} block; update prepare()"
+            raise SystemExit(msg)
+        text = text.replace(anchor, anchor + block, 1)
     workspace.write_text(text, encoding="utf-8")
+    (root / "skills" / "work-mail-list.yaml").write_text(WORK_MAIL_SKILL, encoding="utf-8")
     topology = root / "topologies" / "mail.yaml"
     mail = topology.read_text(encoding="utf-8")
     scripted = re.sub(
@@ -146,6 +200,11 @@ def prepare(root: Path, gmail: str, outlook: str) -> None:
     )
     if scripted == mail:
         raise SystemExit("the Mail Dot's model block moved; update prepare()")
+    if "      - outlook-list-mail\n" not in scripted:
+        raise SystemExit("the Mail Dot no longer lists outlook-list-mail; update prepare()")
+    scripted = scripted.replace(
+        "      - outlook-list-mail\n", "      - outlook-list-mail\n      - work-mail-list\n", 1
+    )
     topology.write_text(scripted, encoding="utf-8")
 
 
@@ -159,7 +218,7 @@ async def _serve(app: Any, port: int) -> None:
         for key in list(getattr(registry, "_providers", {})):
             registry._providers[key] = MailMoves()
         url = f"http://127.0.0.1:{port}"
-        print(f"serving dots' workspace with Gmail and Outlook unconnected on {url}", flush=True)
+        print(f"serving dots' workspace, no mail connected, on {url}", flush=True)
 
     patch = asyncio.create_task(script_the_model())
     await server.serve()
@@ -170,12 +229,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--port", type=int, default=8199)
     args = parser.parse_args()
-    ports = {"gmail": _free_port(), "outlook": _free_port()}
+    ports = {"gmail": _free_port(), "outlook": _free_port(), "work-mail": _free_port()}
+    work_env = {**os.environ, "FAKE_MAIL_APP_PASSWORD": APP_PASSWORD}
     providers = [
         subprocess.Popen([sys.executable, str(PROVIDER), str(ports["gmail"]), "search_threads",
                           "Gmail (demo)"]),
         subprocess.Popen([sys.executable, str(PROVIDER), str(ports["outlook"]),
                           "list-mail-messages", "Outlook (demo)"]),
+        subprocess.Popen([sys.executable, str(PROVIDER), str(ports["work-mail"]), "list_mail",
+                          "Work mail (demo)"], env=work_env),
     ]  # fmt: skip
     try:
         for name, port in ports.items():
@@ -192,6 +254,7 @@ def main() -> int:
                 root,
                 f"http://127.0.0.1:{ports['gmail']}/mcp",
                 f"http://127.0.0.1:{ports['outlook']}/mcp",
+                f"http://127.0.0.1:{ports['work-mail']}/mcp",
             )
             asyncio.run(_serve(create_app(root), args.port))
     finally:

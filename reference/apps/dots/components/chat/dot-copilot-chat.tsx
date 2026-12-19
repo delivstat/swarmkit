@@ -1,14 +1,15 @@
 "use client";
 
-import { type BaseEvent, HttpAgent } from "@ag-ui/client";
+import type { BaseEvent } from "@ag-ui/client";
 import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import "@copilotkit/react-core/v2/styles.css";
 import { type ConnectRequest, type Interrupt, connectRequestOf } from "@/lib/connect";
 import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
+import { GuardedHttpAgent, type HeldMessage, type SecretGuard } from "@/lib/secret-guard";
 import { uploadToChat } from "@/lib/upload-to-chat";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { type ConnectAnswer, ConnectCard } from "./connect-card";
+import { type ConnectAnswer, ConnectCard, saveSecret } from "./connect-card";
 import {
 	type ApprovalAnswer,
 	ApprovalCards,
@@ -27,6 +28,9 @@ import { Greeting } from "./greeting";
 //
 // A run that needs an account nobody has connected shows a connect card under the conversation
 // (design/details/connect-in-chat.md §2): sign in in a popup, and the run carries on by itself.
+//
+// A message that looks like a key or password is held before it leaves the browser (§5): the
+// person can save it on the open connect card, send it anyway, or discard it.
 
 function toApproval(i: Interrupt): PanelApproval {
 	const m = i.metadata ?? {};
@@ -81,6 +85,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	const [connects, setConnects] = useState<ConnectRequest[]>([]);
 	const [notice, setNotice] = useState<string>();
 	const [hasMessages, setHasMessages] = useState(false);
+	const [held, setHeld] = useState<HeldMessage>();
 	// Files: on when dots' server has simple-kb set up for this Dot (GET /api/files).
 	const [maxFileBytes, setMaxFileBytes] = useState(0);
 	useEffect(() => {
@@ -104,6 +109,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 			metadata?: { jobId?: string };
 		};
 		if (e.type === "RUN_STARTED") {
+			setHeld(undefined);
 			setApprovals([]);
 			setConnects([]);
 			setNotice(undefined);
@@ -129,18 +135,22 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	// selfManagedAgents, so we fix it to "default" (matching CopilotChat's implicit lookup) and
 	// let the per-Dot URL + threadId carry the Dot identity server-side. The panel subscribes
 	// before CopilotKit sees the agent, so any copy it makes carries the subscription.
+	const guard = useMemo<SecretGuard>(() => ({ onHold: (message) => setHeld(message) }), []);
 	const agent = useMemo(() => {
-		const a = new HttpAgent({
-			agentId: "default",
-			url: `/api/ag-ui?dotId=${encodeURIComponent(dot.id)}`,
-			threadId: `${dot.id}:default`,
-		});
+		const a = new GuardedHttpAgent(
+			{
+				agentId: "default",
+				url: `/api/ag-ui?dotId=${encodeURIComponent(dot.id)}`,
+				threadId: `${dot.id}:default`,
+			},
+			guard,
+		);
 		a.subscribe({
 			onEvent: ({ event }) => onEvent.current(event),
 			onMessagesChanged: ({ messages }) => setHasMessages(messages.length > 0),
 		});
 		return a;
-	}, [dot.id]);
+	}, [dot.id, guard]);
 
 	// Reopened while a run was still going, or waiting for approval: rebuild the panel.
 	useEffect(() => {
@@ -170,6 +180,27 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 		},
 		[agent, connects],
 	);
+
+	const storedCard = connects.find((c) => c.kind === "stored");
+	const saveHeld = useCallback(async (): Promise<void> => {
+		if (!held || !storedCard) return;
+		const text = held.text.trim();
+		setHeld(undefined);
+		try {
+			await saveSecret(storedCard.credential, text);
+		} catch (e) {
+			setNotice(e instanceof Error ? e.message : String(e));
+			return;
+		}
+		await connect(storedCard.id, { action: "connected" });
+	}, [held, storedCard, connect]);
+	const sendHeld = useCallback(async (): Promise<void> => {
+		if (!held) return;
+		guard.allowed = held.text;
+		setHeld(undefined);
+		agent.addMessage({ id: held.id, role: "user", content: held.text });
+		await agent.runAgent();
+	}, [held, guard, agent]);
 
 	// Stop asks serve to end the job; its desktops end with it. A stop is cooperative, so the
 	// panel waits for the stream's own RUN_FINISHED{cancelled} rather than assuming it.
@@ -227,6 +258,45 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 						<output className="block border-t border-border px-4 py-2 text-muted-foreground text-sm">
 							{notice}
 						</output>
+					) : null}
+					{held ? (
+						<div
+							className="space-y-2 border-t border-border p-3 text-sm"
+							data-testid="held-message"
+							role="alert"
+						>
+							<p className="font-medium">That looks like a key or password, so it wasn't sent.</p>
+							<p className="text-muted-foreground">
+								{storedCard
+									? `Save it as the ${storedCard.label} key instead: it's kept encrypted and the assistant never sees it.`
+									: "Keys belong on a connect card, where they're kept encrypted and the assistant never sees them. If it's not a key, you can send it as a message."}
+							</p>
+							<div className="flex items-center gap-2">
+								{storedCard ? (
+									<button
+										type="button"
+										className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground"
+										onClick={() => void saveHeld()}
+									>
+										Save as the {storedCard.label} key
+									</button>
+								) : null}
+								<button
+									type="button"
+									className="rounded-md border border-border px-3 py-1"
+									onClick={() => void sendHeld()}
+								>
+									Send it as a message
+								</button>
+								<button
+									type="button"
+									className="rounded-md border border-border px-3 py-1"
+									onClick={() => setHeld(undefined)}
+								>
+									Discard
+								</button>
+							</div>
+						</div>
 					) : null}
 					{connects.length > 0 ? (
 						<div className="space-y-2 border-t border-border p-3">
