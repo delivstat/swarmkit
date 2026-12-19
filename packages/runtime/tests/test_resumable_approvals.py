@@ -406,3 +406,54 @@ async def test_a_resumed_chat_run_parks_at_once_on_its_next_card(
     with pytest.raises(ToolApprovalDeferredError) as second:
         await asyncio.wait_for(rt.resume("files", "run-1", labels=chat), 10)
     assert second.value.review_id != first.value.review_id
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_call_that_parks_again_parks_the_run_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approved, the call parks again for something else (connected, it now needs approval:
+    connect-in-chat §4, #1264). The run parks once more, with the calls after it still to run, and
+    the second answer runs it. It used to fail the run with an empty error."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from swarmkit_runtime.langgraph_compiler import _tool_loop  # noqa: PLC0415
+    from swarmkit_runtime.langgraph_compiler._parked import TurnParked  # noqa: PLC0415
+
+    model = _Scripted(_calls("write-file", "read-file"))
+    rt, manager, ws = _runtime(tmp_path, model, monkeypatch)
+    first = await _park(rt, ws)
+
+    second = ReviewItem(
+        id="mcp-second",
+        topology_id="files",
+        agent_id="writer",
+        skill_id="write-file",
+        output={"run_id": "run-1", "provider": "mcp", "server": "fs", "tool": "write_file"},
+        verdict={},
+        reason="needs approval too",
+        timestamp=datetime.now(UTC),
+    )
+    FileReviewQueue(ws).submit(second)
+    real = _tool_loop._handle_skill_tool_calls
+    parks = [True]
+
+    async def parks_once(response: Any, *args: Any, **kwargs: Any) -> Any:
+        if parks and response.content[0].tool_name == "write-file":
+            parks.pop()
+            raise TurnParked(review_id="mcp-second", done=[], parked=response.content[0], rest=[])
+        return await real(response, *args, **kwargs)
+
+    monkeypatch.setattr(_tool_loop, "_handle_skill_tool_calls", parks_once)
+    FileReviewQueue(ws).resolve(first.id, "approved", "")
+    with pytest.raises(ToolApprovalDeferredError) as again:
+        await rt.resume("files", "run-1")
+    assert again.value.review_id == "mcp-second"
+    assert manager.calls == []  # neither the parked call nor the one after it ran
+    assert (ws / ".swarmkit" / "parked" / "run-1" / "writer.json").is_file()
+
+    FileReviewQueue(ws).resolve("mcp-second", "approved", "")
+    result = await rt.resume("files", "run-1")
+    assert [c[0] for c in manager.calls] == ["write_file", "read_file"]
+    assert len(model.requests) == 2  # the turn was restored twice, never asked for again
+    assert result.output == "done"
