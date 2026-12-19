@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
-from swarmkit_runtime._run_scope import current_run_id, current_topology
+from swarmkit_runtime._run_scope import current_labels, current_run_id, current_topology
 from swarmkit_runtime.governance import AuditEvent
 from swarmkit_runtime.review import ReviewItem
 from swarmkit_runtime.telemetry import record_governance_decision
@@ -122,6 +122,9 @@ class RunApprovals:
     inline_wait_seconds: float = DEFAULT_INLINE_WAIT_SECONDS
     park: bool = True
 
+
+#: The label every run started from an AG-UI chat carries (`server/_routes_ag_ui.py`).
+CHAT_LABEL = "ag_ui.thread_id"
 
 _run_approvals: ContextVar[RunApprovals | None] = ContextVar("swarmkit_run_approvals", default=None)
 
@@ -420,11 +423,18 @@ class InboxToolApprovals:
         self._poll = poll_interval
 
     def _wait_and_park(self) -> tuple[float, bool]:
-        """Explicit settings win; else the run's `approvals:` block; else the defaults."""
+        """Explicit settings win; else the run's `approvals:` block; else the defaults.
+
+        A run started from a chat parks at once when it can (#1238): its person can only answer
+        once it parks, since that is when the chat is sent its card. Waiting in place would only
+        leave them looking at nothing.
+        """
         run = _run_approvals.get() or RunApprovals()
         run_wait, run_park = run.inline_wait_seconds, run.park
         wait = run_wait if self._inline_wait is None else self._inline_wait
         park = run_park if self._park is None else self._park
+        if park and self._inline_wait is None and CHAT_LABEL in current_labels():
+            wait = 0.0
         return wait, park
 
     async def request(

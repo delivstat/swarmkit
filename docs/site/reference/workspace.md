@@ -40,6 +40,9 @@ approvals:
 ```
 
 - **Answered within the inline wait:** the call runs, or doesn't, and the run carries on.
+- **Started from a chat (AG-UI):** the run parks at once whenever it can park, whatever
+  `inline_wait_seconds` says. Its person answers on the chat's card, and the chat is only sent that
+  card once the run parks, so waiting in place would leave them looking at nothing.
 - **Not answered:** the run **parks**. The job shows `deferred`, and the CLI prints the review id
   and the commands to answer it. Nothing is lost: the agent's turn is saved under
   `.swarmkit/parked/<run>/<agent>.json`, next to the inbox.

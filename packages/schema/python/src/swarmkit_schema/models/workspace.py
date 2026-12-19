@@ -179,7 +179,7 @@ class Approvals(BaseModel):
     )
     inline_wait_seconds: float | None = Field(
         60,
-        description="How long the call waits in place for an answer before the run parks (or, where it can't park, is denied). 60 suits someone watching the run; 0 parks at once, which suits unattended runs.",
+        description="How long the call waits in place for an answer before the run parks (or, where it can't park, is denied). 60 suits someone answering on the Gates page or in the CLI; 0 parks at once, which suits unattended runs. A run started from an AG-UI chat parks at once whenever it can park, since its answer comes from the chat's card.",
         ge=0.0,
         le=3600.0,
     )
