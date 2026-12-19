@@ -23,6 +23,7 @@ from swarmkit_runtime.langgraph_compiler._parked import ToolApprovalDeferredErro
 from swarmkit_runtime.mcp._approvals import (
     ApprovalPending,
     InboxToolApprovals,
+    RunApprovals,
     ToolCallRequest,
     answer_text,
     parking_enabled,
@@ -381,3 +382,27 @@ def test_the_agent_is_told_who_answered() -> None:
     granted, text = answer_text(item)
     assert granted
     assert 'Reviewer alice@example.com approved this call and added: "only that file"' in text
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_chat_run_parks_at_once_on_its_next_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat run parks at once on a card (#1238), its resume too (#1259): the resumed run keeps
+    its labels, so its second card isn't held back by the workspace's inline wait."""
+    import asyncio  # noqa: PLC0415
+
+    from swarmkit_runtime.mcp._approvals import CHAT_LABEL  # noqa: PLC0415
+
+    model = _Scripted(_calls("write-file"), _calls("write-file"))
+    rt, _manager, ws = _runtime(tmp_path, model, monkeypatch)
+    rt._run_approvals = lambda: RunApprovals(
+        approver=InboxToolApprovals(FileReviewQueue(ws)), inline_wait_seconds=30, park=True
+    )
+    chat = {CHAT_LABEL: "thread-1"}
+    with pytest.raises(ToolApprovalDeferredError) as first:
+        await asyncio.wait_for(rt.run("files", "Write", thread_id="run-1", labels=chat), 10)
+    FileReviewQueue(ws).resolve(first.value.review_id, "approved", "")
+    with pytest.raises(ToolApprovalDeferredError) as second:
+        await asyncio.wait_for(rt.resume("files", "run-1", labels=chat), 10)
+    assert second.value.review_id != first.value.review_id

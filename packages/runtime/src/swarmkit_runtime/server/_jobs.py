@@ -118,6 +118,7 @@ class JobStore:
             events=list(getattr(row, "events", []) or []),
             created_at=getattr(row, "created_at", "") or "",
             completed_at=getattr(row, "completed_at", None),
+            labels=dict(getattr(row, "labels", None) or {}),
         )
         async with self._lock:
             self._jobs[job.id] = job
@@ -240,7 +241,7 @@ async def _execute_job_body(
             await semaphore.acquire()
         try:
             call = (
-                rt.resume(job.topology, job.id, max_steps=max_steps)
+                rt.resume(job.topology, job.id, max_steps=max_steps, labels=job.labels or None)
                 if resume
                 else rt.run(
                     job.topology,
