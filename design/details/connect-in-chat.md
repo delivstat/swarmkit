@@ -1,0 +1,213 @@
+---
+title: Connect an account from the chat
+description: A person asks a Dot to check their mail; if mail isn't connected, the Dot asks which provider, the person signs in from a card in the chat, and the same run carries on. The token goes from the provider to serve's encrypted store and never through the chat or the model.
+tags: [dots, ag-ui, oauth, credentials, design]
+status: draft
+---
+
+# Connect an account from the chat
+
+Issue: #1230.
+
+## Goal
+
+The chat is the only screen a task needs. A person says "check my mail":
+
+1. The Dot finds mail isn't connected and asks which provider: Gmail, Outlook, or another.
+2. The person picks one. A card in the chat says **Sign in with Google**.
+3. The provider's login opens in a popup. The person signs in, and the popup closes.
+4. The card turns to "Connected as you@gmail.com", and **the same run carries on** and checks the mail. Nobody asks twice.
+
+The Connections page stays, listing the same connections with a Disconnect button, for anyone who wants to look. It's no longer the only way in.
+
+## Non-goals
+
+- **The model handling credentials.** No token, password or key ever passes through a chat message, the model's context, the run's input or the audit log. The agent learns "mail is connected", nothing more.
+- **Agents adding servers.** An agent may offer only providers the workspace already declares. A new one needs a person's approval, which happens in the chat too (§4), but the agent can't add one by itself (CLAUDE.md invariant 6: `mcp_servers:deploy` is reserved for a person).
+- **Embedding the provider's login page in the chat.** Google and Microsoft refuse to be shown inside another site, so the login is a popup the card opens.
+- **Registering an app with a provider from the chat.** Some providers don't let an app register itself (§7). For those the operator registers SwarmKit once in the provider's console; every person then connects from the chat.
+
+## What exists, and what's missing
+
+| Piece | Today | Missing |
+| --- | --- | --- |
+| Signing in | `POST /api/oauth/login` returns a popup URL with PKCE; `/auth/mcp/callback` stores the token encrypted and posts `{swarmkitOAuth: true}` to the opener (`server/_routes_oauth.py:304`, `:118`) | the redirect URI comes from the request (`:312`), so behind dots' proxy it names serve's internal address |
+| Whose token | `identity: per-user` keys tokens by the caller; `global` by a named owner | dots calls serve without saying who is signed in |
+| A missing token | `CredentialError` when the tool is called: "Connect it on the Connections page" (`credentials/_service.py:255`) | it fails the call; it can't park the run |
+| Waiting for a person | a `strict` call parks the job and AG-UI ends with an interrupt; answering it resumes the job (#1204) | an interrupt that means "connect this", not "approve this" |
+| The chat | dots renders interrupts as approval cards (Operator Dot) | a connect card, a provider picker, a secret field |
+| Providers | `reference/workspaces/dot` declares Gmail and Google Calendar | dots' own workspace declares none |
+| A secret that isn't OAuth | `env` and `file` sources: the same bytes for everyone | a per-person store, and a way in that isn't a chat message |
+
+## Design
+
+### 1. A missing connection parks the run
+
+When a tool's credential resolves to no token, `CredentialService` raises **`NotConnected`**, a `CredentialError` subclass carrying the credential id and the owner. Every caller that catches `CredentialError` today behaves as before. The skill executor catches `NotConnected` and, instead of failing the call, **parks the run exactly as a `strict` call does**:
+- it records a review item of kind `connect`, naming the credential and the provider;
+- it records the audit event `credential.connect_parked`;
+- the job becomes `deferred`.
+
+Because it reuses resumable approvals, everything already there applies:
+- **The inline wait:** `approvals.inline_wait_seconds`, default 60 s, holds the call open first, so a quick sign-in doesn't even park.
+- **The hold:** a desktop held by the run is kept while it waits.
+- **Resuming:** the run resumes when the item is answered.
+
+**Answering a `connect` item.** It's answered with `connected` or `declined`; `approve` and `reject` don't apply.
+- **`connected`:** the runtime checks that a token now exists for that credential and owner. If it doesn't, it refuses with 409 "not connected yet", so a person who closed the popup early can try again. If it does, it re-runs the call that parked.
+- **`declined`:** the call fails with "the person chose not to connect <provider>", and the agent carries on without it.
+
+**Where it applies.** Only in a run with a person to ask: an AG-UI chat, or a `POST /run` from the portal. A CLI run, a trigger or a cron run has nobody to show a card to, so it fails as today, naming the credential. That's decided by whether the run's origin can show an interrupt, the same check parking uses.
+
+### 2. The interrupt, and the card
+
+AG-UI ends the stream with the standard interrupt outcome (#1204), with a new `reason`:
+
+```json
+{"id": "conn-9f2a", "reason": "connect",
+ "message": "Files needs access to your Gmail to check your mail.",
+ "responseSchema": {"type": "object", "required": ["action"], "properties": {
+   "action": {"enum": ["connected", "declined"]}}},
+ "metadata": {"jobId": "…", "credential": "gmail", "provider": "Google", "kind": "oauth",
+              "loginPath": "/api/connect/gmail/login",
+              "scopes": ["gmail.readonly"]}}
+```
+
+The message, provider name and scopes come from the workspace's declaration, never from the model, so a card can't be phrased by a prompt-injected email. dots renders it as a card:
+- **The heading:** "Files wants to read your Gmail"; read-only scopes show as "read only".
+- **Sign in with Google:** opens the popup.
+- **Not now:** answers `declined`.
+
+When the popup posts `{swarmkitOAuth: true}`, the card answers `connected` by itself (a `/run` with `resume`) and shows "Connected". The person does nothing more.
+
+### 3. Which provider: the agent asks, the workspace answers
+
+"Check my mail" names no provider. So the agent needs to know which mail providers the workspace offers and which are connected. A **built-in read-only skill**, `connections-list`, returns them, without secrets:
+
+```json
+[{"credential": "gmail", "provider": "Google", "label": "Gmail", "category": "mail", "connected": false},
+ {"credential": "outlook-mail", "provider": "Microsoft", "label": "Outlook", "category": "mail", "connected": false}]
+```
+
+The agent asks the person in plain chat ("Gmail or Outlook?"), or skips the question when only one is connected or only one is offered. It then calls that provider's tool. The tool parks on the missing connection (§1), and the card appears. **There's no "connect" tool for the agent:** connecting happens only when a real tool call needs it, so an agent can't open login cards for anything it isn't about to use.
+
+The workspace's credential entries gain two optional fields for this: `label` (what a person reads) and `category` (`mail`, `calendar`, `files`, …). Their schema change follows `docs/notes/schema-change-discipline.md`.
+
+### 4. Another provider, approved in the chat
+
+"Another provider" isn't something an agent can add. If the person names one the workspace doesn't declare, the Dot says so and offers to add it. It doesn't add it itself.
+- **The card:** dots shows an **Add a connection** card with the server address the person gives (or one from a short list dots knows). Adding goes through `PUT /api/workspace/config/mcp_servers/{id}` with the person's session: the same route the Connections page uses, under the same reserved scope.
+- **Once added,** it's an ordinary declared provider, and the flow in §1–2 runs.
+
+The address is shown in full on the card, so the person can see where their login will go.
+
+### 5. A secret that isn't OAuth
+
+Some providers have no OAuth, only an API key or an app password: a self-hosted mail server, a small SaaS. For those:
+- **A new credential source, `stored`:** a secret per credential and owner, kept encrypted in the same store as OAuth tokens and with the same key (`.swarmkit/oauth.key` or `SWARMKIT_OAUTH_KEY`). It works with `identity: per-user`, which `env` and `file` can't.
+- **The card has a password field,** not a chat message. It posts to `PUT /api/connect/{credential}/secret` on serve, through dots' proxy, and never to the AG-UI run. The field is `type="password"`, `autocomplete="off"`, and is cleared once sent.
+- **A key pasted into the chat by mistake:** dots checks outgoing messages for the shapes it can recognise (`sk-…`, `ghp_…`, `xox…`, a long single-token string where a sentence was expected). If one matches, it holds the message and offers "This looks like a key. Store it securely instead?"; the message isn't sent unless the person insists. This catches mistakes; it's not a guarantee.
+
+### 6. Whose account
+
+**dots today has one person,** its owner, so per-person tokens aren't needed for one person to connect from the chat: dots' credentials can be `identity: global` with the owner as `config.owner`. That's the first slice.
+
+For more than one person, the run must carry who is signed in:
+- **dots signs a short-lived JWT** per request: ES256, five minutes, `sub` = the dots user. It publishes its public key at `/.well-known/jwks.json`.
+- **serve runs `auth: jwt`** with dots as the issuer. serve already verifies OIDC JWTs against a JWKS.
+- **Credentials become `identity: per-user`,** so each person's run uses their own account.
+
+The design keeps both: slice 1 is single-person; the JWT slice makes it per person without changing the chat flow.
+
+### 7. Signing in through dots
+
+The browser only talks to dots, so the login has to as well:
+- **The login:** `/api/connect/{credential}/login` on dots proxies `POST /api/oauth/login` (with the credential and dots' identity) and returns the popup URL.
+- **The callback:** the provider sends the browser to **dots'** `/auth/mcp/callback`, and dots forwards it to serve. That needs serve to build the redirect URI from the public address, not its internal one. serve will take it from `X-Forwarded-Host` and `X-Forwarded-Proto` **only from a trusted proxy** (`server.trusted_proxies`, a new list; the A2A card reads the same headers today, `_routes_a2a.py:61`), or from a configured `server.public_url`.
+- **The popup's message** names the opener's origin instead of `"*"`: `_close_window` sends it to the origin that started the login, recorded with the pending login.
+
+**Providers that won't let an app register itself:** Microsoft's sign-in, for one, may require an app registered in its portal. The operator does that once and stores its id with `POST /api/oauth/clients` (which exists). The redirect URI they register is dots' callback. After that, every person connects from the chat.
+
+### 8. Rules that hold throughout
+
+- **Neither secrets nor tokens enter:**
+  - a message;
+  - the model's context;
+  - the run's input;
+  - the audit log;
+  - an AG-UI event.
+
+  The interrupt carries the credential's id and display name only.
+- **The card is built from the workspace's declaration,** not from the model's words: provider, scopes and server address.
+- **A `connected` answer is checked,** not trusted: the token must exist.
+- **Every connect is audited:** parked, connected, declined, the secret stored (without the value), and the identity that did it.
+
+## API shape
+
+| Where | What |
+| --- | --- |
+| runtime | `NotConnected(CredentialError)`; a parked call's review item of kind `connect`; answers `connected` and `declined` |
+| AG-UI | interrupt `reason: "connect"` with `metadata.credential`, `provider`, `kind` (`oauth` or `secret`), `scopes`, `loginPath` |
+| serve | `PUT /api/connect/{credential}/secret` (`stored` source); `server.trusted_proxies` and `server.public_url` for the callback; the popup message to the login's origin |
+| schema | credential `label` and `category`; source `stored` |
+| skill | `connections-list` (read only): declared providers, label, category, connected |
+| dots | connect card; secret card; add-a-connection card; `/api/connect/*` and `/auth/mcp/callback` proxies; the pasted-key check; later, a JWT and JWKS |
+| dots workspace | Gmail, Google Calendar, Outlook mail and calendar, declared and not connected |
+
+## Test plan
+
+- **Runtime unit:**
+  - a missing token raises `NotConnected` and the call parks, with a review item of kind `connect`;
+  - `connected` without a token is refused with 409, and with one it re-runs the call;
+  - `declined` fails the call with that reason;
+  - a CLI or trigger run fails as today;
+  - no token or secret appears in the audit log, the interrupt or the stream (asserted by searching them for the value).
+- **serve:**
+  - the redirect URI comes from the forwarded host only when the proxy is trusted;
+  - the popup's message names the login's origin;
+  - a `stored` secret round-trips encrypted and is never returned by any route.
+- **dots unit:** the connect card's states; the automatic `connected` answer on the popup's message; the secret card posts to serve and never to the run; the pasted-key check holds a message.
+- **End to end:** a fake OAuth provider, with discovery, dynamic registration, an authorize page that signs in at once, and a token endpoint. "Check my mail": the card, the popup, the same job resumed, the mail tool called with the token. Plus Not now, and closing the popup early.
+
+## Demo plan
+
+A browser test and a recording in one chat, with no paid model calls:
+1. A scripted Mail Dot and the fake provider.
+2. "Check my mail": the Dot asks Gmail or Outlook; pick Gmail; the card; the popup signs in; the card shows Connected.
+3. The same run lists three messages.
+
+One real check is left for slice 5: connecting real Gmail, which needs a Google account and is done by hand.
+
+## Slices
+
+1. **Park on a missing connection:**
+   - `NotConnected` and the `connect` item;
+   - the AG-UI interrupt;
+   - the redirect URI from a trusted proxy;
+   - the popup's message to its origin.
+   - Runtime and serve only, with tests.
+2. **The connect card in dots:**
+   - the `/api/connect/*` and callback proxies;
+   - the automatic resume;
+   - the fake provider, the browser test, the recording.
+   - Single person (`identity: global`).
+3. **Which provider:**
+   - `connections-list`;
+   - `label` and `category` in the schema;
+   - dots' workspace declaring Gmail, Google Calendar, Outlook.
+4. **Secrets:**
+   - the `stored` source;
+   - the secret card;
+   - the pasted-key check.
+5. **More than one person:**
+   - dots' JWT and JWKS;
+   - `auth: jwt`;
+   - per-user credentials;
+   - a real Gmail connection, checked by hand.
+6. **Another provider:** the add-a-connection card.
+
+## Open questions
+
+1. **Outlook's server:** which Microsoft 365 MCP server dots should declare for mail and calendar, and whether Microsoft's sign-in lets SwarmKit register itself. Slice 3 probes it; if there's no remote server, a local one (`stdio`) with a `stored` or OAuth token.
+2. **How long a connect can wait:** the inline wait and the park use the approval settings. A sign-in usually takes under a minute, so most connects never park. Is that the right default for connects, or should they have their own?
+3. **Scopes:** the card shows the scopes the provider will ask for. Some providers only say at login time; the card then says "the provider will show what it asks for".
