@@ -207,18 +207,22 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 							<Greeting text={dot.greeting} />
 						</div>
 					)}
-					<CopilotChat
-						agentId="default"
-						threadId={`${dot.id}:default`}
-						labels={{ chatInputPlaceholder: `Message ${dot.name}…` }}
-						attachments={{
-							enabled: maxFileBytes > 0,
-							maxSize: maxFileBytes,
-							maxConcurrentUploads: 2,
-							onUpload: (file) => uploadToChat(dot.id, `${dot.id}:default`, file),
-							onUploadFailed: (e) => setNotice(e.message),
-						}}
-					/>
+					{/* Its own shrinkable box, so a long conversation scrolls inside it and the cards
+					    below stay in view instead of being pushed under the fold. */}
+					<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+						<CopilotChat
+							agentId="default"
+							threadId={`${dot.id}:default`}
+							labels={{ chatInputPlaceholder: `Message ${dot.name}…` }}
+							attachments={{
+								enabled: maxFileBytes > 0,
+								maxSize: maxFileBytes,
+								maxConcurrentUploads: 2,
+								onUpload: (file) => uploadToChat(dot.id, `${dot.id}:default`, file),
+								onUploadFailed: (e) => setNotice(e.message),
+							}}
+						/>
+					</div>
 					{notice && !showPanel ? (
 						<output className="block border-t border-border px-4 py-2 text-muted-foreground text-sm">
 							{notice}
