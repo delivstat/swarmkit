@@ -169,6 +169,18 @@ def test_a_provider_error_is_reported_not_swallowed(client: TestClient) -> None:
     assert "user said no" in resp.text
 
 
+def test_a_provider_error_cannot_inject_markup(client: TestClient) -> None:
+    # The callback needs no login, and the page is served on the portal's origin (#1233).
+    payload = '<script>fetch("/api/oauth/credentials")</script><img src=x onerror=alert(1)>'
+    resp = client.get(
+        "/auth/mcp/callback", params={"error": "access_denied", "error_description": payload}
+    )
+    assert resp.status_code == 400
+    assert payload not in resp.text
+    assert "<img" not in resp.text and 'fetch("/api' not in resp.text
+    assert "&lt;script&gt;fetch(&quot;/api/oauth/credentials&quot;)&lt;/script&gt;" in resp.text
+
+
 def test_login_requires_both_fields(client: TestClient) -> None:
     assert client.post("/api/oauth/login", json={"endpoint": ENDPOINT}).status_code == 400
 

@@ -11,6 +11,7 @@ a token readable over HTTP is a token exfiltratable by anything that can read as
 
 from __future__ import annotations
 
+import html
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -120,7 +121,12 @@ def _close_window(message: str, *, ok: bool) -> HTMLResponse:
 
     A bare JSON body here would leave the person staring at `{"saved": true}` in a window they have
     to dismiss themselves, unsure whether the page behind them knows.
+
+    ``message`` is escaped: callers pass text from the callback's query string (the provider's
+    `error_description`) and from exception messages, and this page is served on the portal's
+    origin (#1233).
     """
+    message = html.escape(message)
     colour = "#16a34a" if ok else "#dc2626"
     return HTMLResponse(
         f"""<!doctype html><meta charset=utf-8>
