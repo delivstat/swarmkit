@@ -782,7 +782,13 @@ class MCPClientManager:
         # A desktop server is told which run is calling, so a run's desktops end with it
         # (resumable-approvals.md §5). Other servers get no _meta: nothing changes for them.
         run_id = run_meta if run_meta is not None else current_run_id()
-        meta = {DESKTOP_RUN_META: run_id} if run_id and self.is_desktop_server(server_id) else None
+        meta: dict[str, Any] | None = None
+        if run_id and self.is_desktop_server(server_id):
+            meta = {DESKTOP_RUN_META: run_id}
+        elif self.is_connections_server(server_id):
+            # Whose connections to list (connect-in-chat.md §3): only to `swarmkit
+            # connections-server`, never to a server that merely names a tool the same.
+            meta = {CONNECTIONS_PRINCIPAL_META: current_principal() or ""}
         try:
             call = (
                 session.call_tool(tool_name, arguments, meta=meta)
@@ -803,6 +809,17 @@ class MCPClientManager:
             server_id=server_id,
         )
         return ToolResponse(data=result, metadata=metadata)
+
+    def is_connections_server(self, server_id: str) -> bool:
+        """A ``swarmkit connections-server``: started as that command, offering its listing."""
+        config = self._configs.get(server_id)
+        if (
+            config is None
+            or config.transport != "stdio"
+            or "connections-server" not in config.command
+        ):
+            return False
+        return CONNECTIONS_LIST in self._tool_schemas.get(server_id, {})
 
     def is_desktop_server(self, server_id: str) -> bool:
         """A ``swarmkit desktop-server``: it offers the runtime's lifecycle call."""
@@ -1097,6 +1114,10 @@ DESKTOP_APPROVAL = "desktop_approval"
 #: An agent-written stack's reference (desktops/_agent_stacks.py); its create always waits.
 AGENT_STACK_PREFIX = "agent:"
 DESKTOP_RUN_META = "swarmkit/run_id"
+#: The connections server's listing and the ``_meta`` key carrying the caller
+#: (``swarmkit_runtime.credentials._connections_server``; connect-in-chat.md §3).
+CONNECTIONS_LIST = "connections_list"
+CONNECTIONS_PRINCIPAL_META = "swarmkit/principal"
 
 _logger = logging.getLogger(__name__)
 

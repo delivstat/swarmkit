@@ -1,0 +1,17 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: outlook-calendar-view
+  name: Outlook calendar
+  description: "The person's Outlook calendar events between two times."
+category: capability
+implementation:
+  type: mcp_tool
+  server: outlook
+  tool: get-calendar-view
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0

@@ -60,6 +60,27 @@ def desktop_server(
     run_server(workspace.resolve())
 
 
+@app.command(name="connections-server")
+def connections_server(
+    workspace: Annotated[
+        Path,
+        typer.Option(
+            "--workspace",
+            "-w",
+            help="The workspace whose `credentials` declare the accounts people connect.",
+        ),
+    ] = Path("."),
+) -> None:
+    """Launch the connections MCP server (stdio): which accounts the workspace offers (credentials
+    with a `category`), and which the calling person has connected. Read only.
+
+    An agent asked to "check my mail" uses it to ask "Gmail or Outlook?" only when there's a
+    real choice (design/details/connect-in-chat.md §3)."""
+    from swarmkit_runtime.credentials._connections_server import run_server  # noqa: PLC0415
+
+    run_server(workspace.resolve())
+
+
 @app.command(name="desktop-stacks")
 def desktop_stacks(
     workspace: Annotated[

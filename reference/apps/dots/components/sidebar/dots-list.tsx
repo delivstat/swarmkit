@@ -8,6 +8,7 @@ import {
 	FileSearch,
 	Folder,
 	GitFork,
+	Mail,
 	Monitor,
 	Plug,
 	Plus,
@@ -25,6 +26,7 @@ const ICONS: Record<string, React.ElementType> = {
 	sparkles: Sparkles,
 	monitor: Monitor,
 	files: FileSearch,
+	mail: Mail,
 };
 
 const UTILITY_LINKS: Array<{ href: string; label: string; icon: React.ElementType }> = [

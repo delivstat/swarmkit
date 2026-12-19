@@ -272,6 +272,14 @@ export interface OverrideElement {
 
 export interface CredentialValue {
     /**
+     * What kind of account this is, e.g. `mail`, `calendar`, `files`, or a list when one
+     * account is several (Outlook: `[mail, calendar]`). A credential with a category is one a
+     * person connects for themselves: `swarmkit connections-server` lists it, so an agent asked
+     * to "check my mail" can find the mail accounts the workspace offers and which are
+     * connected. Credentials without one (machine tokens) are not listed.
+     */
+    category?: Category;
+    /**
      * Provider-specific configuration. Runtime validates shape per source.
      */
     config: { [key: string]: any };
@@ -286,6 +294,12 @@ export interface CredentialValue {
      */
     identity?: IdentityEnum;
     /**
+     * What a person reads for this connection, e.g. `Gmail` or `Outlook`. A chat's sign-in card
+     * and `connections_list` show it; without one they show the credential's name. See
+     * design/details/connect-in-chat.md.
+     */
+    label?: string;
+    /**
      * Required when source=plugin. Names the registered SecretsProvider.
      */
     provider_id?: string;
@@ -297,6 +311,15 @@ export interface CredentialValue {
      */
     source: Source;
 }
+
+/**
+ * What kind of account this is, e.g. `mail`, `calendar`, `files`, or a list when one
+ * account is several (Outlook: `[mail, calendar]`). A credential with a category is one a
+ * person connects for themselves: `swarmkit connections-server` lists it, so an agent asked
+ * to "check my mail" can find the mail accounts the workspace offers and which are
+ * connected. Credentials without one (machine tokens) are not listed.
+ */
+export type Category = string[] | string;
 
 /**
  * Whose connection this is. `global` (the default) is set up once and used by every run — a

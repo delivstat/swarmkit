@@ -1,0 +1,26 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: connections-list
+  name: Connections list
+  description: >-
+    The accounts this workspace lets a person connect (mail, calendar, files…) and whether the
+    person asking has connected each. Use it before asking "which account?", and ask only when more
+    than one fits and none is connected. Calling the account's own tool asks the person to sign in
+    when it isn't connected, so there's no separate connect step. Read only.
+category: capability
+implementation:
+  type: mcp_tool
+  # A workspace declares the server as:
+  #   - id: connections
+  #     transport: stdio
+  #     command: [swarmkit, connections-server, --workspace, .]
+  #     permission: readonly
+  server: connections
+  tool: connections_list
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0

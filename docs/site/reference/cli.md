@@ -3,7 +3,7 @@
 ## Every command
 
 <!-- BEGIN GENERATED: commands -->
-80 commands, from the CLI itself (`swarmkit <command> --help` for the options).
+81 commands, from the CLI itself (`swarmkit <command> --help` for the options).
 
 | Command | What it does |
 |---|---|
@@ -25,6 +25,7 @@
 | `swarmkit cited-change` | Check a change-rationale cites the code its diff changed (exit 1 if uncited). |
 | `swarmkit comprehension` | Comprehension-debt signals from the audit log (read-only, never a gate). |
 | `swarmkit connect` | Run the Mode B poll connector for a NAT'd / edge instance (design §13). |
+| `swarmkit connections-server` | Launch the connections MCP server (stdio): which accounts the workspace offers (credentials |
 | `swarmkit conversations` | List saved conversations. Use --pick to resume one interactively. |
 | `swarmkit debug` | Retrieve LLM prompts and responses from the local ring buffer. |
 | `swarmkit desktop-server` | Launch the disposable-desktops MCP server (stdio) over the workspace's desktop profiles. |

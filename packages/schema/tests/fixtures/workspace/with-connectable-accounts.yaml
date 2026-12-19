@@ -1,0 +1,23 @@
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: connectable-accounts
+  name: Accounts a person connects from the chat
+credentials:
+  gmail:
+    source: oauth
+    label: Gmail
+    category: mail
+    config:
+      endpoint: https://gmailmcp.googleapis.com/mcp/v1
+  outlook-mail:
+    source: oauth
+    identity: per-user
+    label: Outlook
+    category: [mail, calendar]
+    config:
+      endpoint: https://outlook.example.com/mcp
+  build-token:
+    source: env
+    config:
+      env: BUILD_TOKEN

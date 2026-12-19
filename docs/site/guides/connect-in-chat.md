@@ -6,7 +6,7 @@ The dots reference app does exactly this (`reference/apps/dots`, design `design/
 
 <video controls muted playsinline width="100%" src="../../img/dots/connect-in-chat.mp4"></video>
 
-*Ask, decline once, ask again and sign in: the same run carries on. Real serve and a fake mail provider that does real OAuth (PKCE, a consent page, a token only it accepts); the agent's moves are scripted, so the recording needs no model.*
+*The Mail Dot is offered Gmail and Outlook, so it asks which; decline once, then sign in to Outlook, and the same run carries on; the next "check my mail" goes straight to Outlook. Real serve, its real connections server, and two fake providers that do real OAuth (PKCE, a consent page, a token only each accepts); the agent's moves are scripted, so the recording needs no model.*
 
 ## How the pieces fit
 
@@ -27,6 +27,8 @@ A run started from a chat parks at once, without waiting out `approvals.inline_w
 credentials:
   gmail:
     source: oauth
+    label: Gmail        # what the card and the agent call it
+    category: mail      # lets an agent find it: see "Which account?" below
     config:
       endpoint: https://gmailmcp.googleapis.com/mcp/v1
 
@@ -44,6 +46,22 @@ server:
 
 Nobody has to connect it first. Until someone does, the server waits; the first call that needs it asks.
 
+Google's servers don't let clients register themselves: create one OAuth client in Google Cloud with your app's `{origin}/auth/mcp/callback` as a redirect URI, and register it once with `POST /api/oauth/clients` (`issuer: https://accounts.google.com`). For Outlook, dots runs Softeria's `ms-365-mcp-server` (`docker compose --profile outlook up`), which registers itself with Microsoft.
+
+### Which account?
+
+When the workspace offers more than one mail account, add the bundled connections server and the `connections-list` skill (`reference/skills/connections-list.yaml`):
+
+```yaml
+mcp_servers:
+  - id: connections
+    transport: stdio
+    command: [swarmkit, connections-server, --workspace, .]
+    permission: readonly
+```
+
+It lists the accounts with a `category` and whether the person asking has connected each. The agent asks "Gmail or Outlook?" only when none is connected and several are offered, and never offers a sign-in itself: calling the account's tool is what asks. See [Which accounts an agent can offer](../reference/connections.md#which-accounts-an-agent-can-offer).
+
 ## 2. Show the card
 
 The interrupt carries everything the card needs, filled in from the workspace, never from the model:
@@ -52,8 +70,8 @@ The interrupt carries everything the card needs, filled in from the workspace, n
 {
   "id": "connect-9e2a31c5f9c6",
   "reason": "connect",
-  "message": "gmail isn't connected. Agent 'root' needs it to call gmail/search_mail.",
-  "metadata": {"credential": "gmail", "label": "gmail", "endpoint": "https://gmailmcp.googleapis.com/mcp/v1", "kind": "oauth", "jobId": "…"}
+  "message": "Gmail isn't connected. Agent 'root' needs it to call gmail/search_threads.",
+  "metadata": {"credential": "gmail", "label": "Gmail", "endpoint": "https://gmailmcp.googleapis.com/mcp/v1", "kind": "oauth", "jobId": "…"}
 }
 ```
 
@@ -83,11 +101,11 @@ dots does this in `app/api/connect/login/route.ts` and `app/auth/mcp/callback/ro
 
 ## Checking it
 
-- **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with a fake mail provider and a scripted agent. `reference/apps/dots/scripts/connect-flow.mjs` declines once, signs in, checks the same run reads the mail, and scans every response the browser received for the provider's tokens.
+- **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with two fake providers in place of Gmail and Outlook and a scripted Mail Dot. `reference/apps/dots/scripts/connect-flow.mjs` checks it asks which account, declines once, signs in to Outlook, checks the same run reads the mail and that the next request doesn't ask again, and scans every response the browser received for the providers' tokens.
 - **Untrusted forwarded headers:** a login from a peer not in `trusted_proxies` gets serve's own address as its redirect URI, whatever headers it sends.
 
 ## Limits
 
 - **OAuth only, for now.** Services that use an API key or password get a password-style card in a later step.
 - **One person.** In single-person mode the token belongs to whoever signs in; per-person accounts come with signed-in identities (design slice 5).
-- **The label** is the credential's name until workspaces can give one (`Gmail`, `Outlook`), which comes with the provider list.
+- **Real Gmail and Outlook sign-ins** need your own Google and Microsoft accounts and an OAuth client for Google; the demo uses fake providers.

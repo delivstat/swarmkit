@@ -318,6 +318,28 @@ class Identity1(StrEnum):
     per_user = "per-user"
 
 
+class Category(RootModel[str]):
+    root: str = Field(
+        ...,
+        description='What kind of account this is, e.g. `mail`, `calendar`, `files`, or a list when one account is several (Outlook: `[mail, calendar]`). A credential with a category is one a person connects for themselves: `swarmkit connections-server` lists it, so an agent asked to "check my mail" can find the mail accounts the workspace offers and which are connected. Credentials without one (machine tokens) are not listed.',
+        max_length=40,
+        pattern="^[a-z][a-z0-9-]*$",
+    )
+
+
+class Category1Item(RootModel[str]):
+    root: str = Field(..., max_length=40, pattern="^[a-z][a-z0-9-]*$")
+
+
+class Category1(RootModel[list[Category1Item]]):
+    root: list[Category1Item] = Field(
+        ...,
+        description='What kind of account this is, e.g. `mail`, `calendar`, `files`, or a list when one account is several (Outlook: `[mail, calendar]`). A credential with a category is one a person connects for themselves: `swarmkit connections-server` lists it, so an agent asked to "check my mail" can find the mail accounts the workspace offers and which are connected. Credentials without one (machine tokens) are not listed.',
+        max_length=8,
+        min_length=1,
+    )
+
+
 class CredentialRef(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -330,6 +352,16 @@ class CredentialRef(BaseModel):
     identity: Identity1 | None = Field(
         "global",
         description="Whose connection this is. `global` (the default) is set up once and used by every run — a machine token, a fileshare credential. `per-user` resolves to the token belonging to the authenticated caller of each run, so one deployed agent serves a whole organisation against per-person services. `per-user` requires a source that can key a secret by owner (today: `oauth`), an authenticated caller (so not `auth: none`, not the CLI, not a trigger), and no literal `config.owner`. See design/details/per-caller-credential-delegation.md.",
+    )
+    label: str | None = Field(
+        None,
+        description="What a person reads for this connection, e.g. `Gmail` or `Outlook`. A chat's sign-in card and `connections_list` show it; without one they show the credential's name. See design/details/connect-in-chat.md.",
+        max_length=60,
+        min_length=1,
+    )
+    category: Category | Category1 | None = Field(
+        None,
+        description='What kind of account this is, e.g. `mail`, `calendar`, `files`, or a list when one account is several (Outlook: `[mail, calendar]`). A credential with a category is one a person connects for themselves: `swarmkit connections-server` lists it, so an agent asked to "check my mail" can find the mail accounts the workspace offers and which are connected. Credentials without one (machine tokens) are not listed.',
     )
     provider_id: str | None = Field(
         None,

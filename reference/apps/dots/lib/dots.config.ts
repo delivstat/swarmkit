@@ -81,6 +81,19 @@ export const BUILT_IN_DOTS: Dot[] = [
 		renderers: [],
 	},
 	{
+		// Checks mail and calendar: Gmail and Google Calendar, or Outlook. It asks which one when
+		// there's a choice, and a sign-in card appears in the chat when an account isn't connected
+		// yet (design/details/connect-in-chat.md).
+		id: "mail",
+		name: "Mail",
+		role: "Checks your mail and calendar",
+		icon: "mail",
+		topology: "mail",
+		greeting:
+			"Ask me to check your mail or today's calendar. If an account isn't connected, I'll ask you to sign in right here.",
+		renderers: [],
+	},
+	{
 		// Answers from files attached in its chat: PDFs, Office files, images, recordings. They go
 		// to a simple-kb base for this chat only, and it cites page, sheet or time
 		// (design/details/dots-files.md). Needs SKB_URL and SKB_TOKEN.

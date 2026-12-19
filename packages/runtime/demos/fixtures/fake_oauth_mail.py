@@ -7,10 +7,13 @@ recorded without a Google account. It speaks the parts of OAuth SwarmKit uses, f
 - `/authorize`: a consent page with Allow and Deny, which redirects back with a code;
 - `/token`: checks the PKCE verifier against the challenge (S256) and the redirect URI, then issues
   a token;
-- `/mcp`: `search_mail` answers only that token;
+- `/mcp`: one mail tool (`search_mail` unless named) that answers only that token;
 - `/test/issued`: the tokens issued, for a test to check none reached a browser.
 
-    python fake_oauth_mail.py <port>
+    python fake_oauth_mail.py <port> [<tool name> [<provider name>]]
+
+The tool name and provider name let one fixture stand in for Gmail (`search_threads`) and Outlook
+(`list-mail-messages`) side by side, so a demo can show the Dot asking which one.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8931
+TOOL = sys.argv[2] if len(sys.argv) > 2 else "search_mail"
+NAME = sys.argv[3] if len(sys.argv) > 3 else "Fake Mail"
 ORIGIN = f"http://127.0.0.1:{PORT}"
 server = FastMCP("fake-mail", host="127.0.0.1", port=PORT)
 
@@ -61,9 +66,9 @@ async def register(request: Request) -> Response:
     return JSONResponse({"client_id": f"client-{secrets.token_hex(4)}"}, status_code=201)
 
 
-_PAGE = """<!doctype html><meta charset=utf-8><title>Fake Mail: sign in</title>
+_PAGE = """<!doctype html><meta charset=utf-8><title>{name}: sign in</title>
 <body style="font:15px system-ui;max-width:26rem;margin:3rem auto;color:#111">
-<h2 style="margin:0 0 .5rem">Fake Mail</h2>
+<h2 style="margin:0 0 .5rem">{name}</h2>
 <p><b>dots</b> wants to <b>read your mail</b>.</p>
 <p style="color:#555">Signed in as you@example.com. It can't send or delete anything.</p>
 <form method=post action="/authorize">{hidden}
@@ -81,7 +86,7 @@ async def consent(request: Request) -> Response:
         f'<input type=hidden name="{k}" value="{html.escape(request.query_params.get(k, ""))}">'
         for k in keep
     )
-    return HTMLResponse(_PAGE.format(hidden=hidden))
+    return HTMLResponse(_PAGE.format(hidden=hidden, name=html.escape(NAME)))
 
 
 @server.custom_route("/authorize", methods=["POST"])  # type: ignore[untyped-decorator]
@@ -128,7 +133,7 @@ async def issued(request: Request) -> Response:
     return JSONResponse(sorted(_tokens))
 
 
-@server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@server.tool(name=TOOL, annotations=ToolAnnotations(readOnlyHint=True))
 def search_mail(ctx: Context, query: str = "is:unread") -> str:  # type: ignore[type-arg]
     """Search the inbox; `is:unread` lists unread mail."""
     request = ctx.request_context.request

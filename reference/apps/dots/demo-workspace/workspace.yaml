@@ -18,11 +18,56 @@ mcp_servers:
     run_context:
       kb: "^dots-[0-9a-f]{16}$"
 
+  # Accounts a person connects from the chat (design/details/connect-in-chat.md). Each is an
+  # ordinary server: nobody has signed in until a call needs it, and then the chat asks.
+  # `connections` lists them, so the Mail Dot asks "Gmail or Outlook?" only when it has to.
+  - id: connections
+    transport: stdio
+    command: [swarmkit, connections-server, --workspace, .]
+    permission: readonly
+  # Google's own MCP servers. Google has no self-registration: register one Google OAuth client
+  # once with POST /api/oauth/clients (issuer https://accounts.google.com); see the README.
+  - id: gmail
+    transport: http
+    endpoint: https://gmailmcp.googleapis.com/mcp/v1
+    credentials_ref: gmail
+    permission: readonly
+  - id: google-calendar
+    transport: http
+    endpoint: https://calendarmcp.googleapis.com/mcp/v1
+    credentials_ref: google-calendar
+    permission: readonly
+  # Outlook mail and calendar through Softeria's ms-365-mcp-server (MIT), which docker-compose.yml
+  # runs with `--profile outlook`. It registers itself with Microsoft, so nothing to set up.
+  - id: outlook
+    transport: http
+    endpoint: ${OUTLOOK_MCP_URL:-http://ms365:3000/mcp}
+    credentials_ref: outlook
+    permission: readonly
+
 credentials:
   skb-dots:
     source: env
     config:
       env: SKB_TOKEN
+  gmail:
+    source: oauth
+    label: Gmail
+    category: mail
+    config:
+      endpoint: https://gmailmcp.googleapis.com/mcp/v1
+  google-calendar:
+    source: oauth
+    label: Google Calendar
+    category: calendar
+    config:
+      endpoint: https://calendarmcp.googleapis.com/mcp/v1
+  outlook:
+    source: oauth
+    label: Outlook
+    category: [mail, calendar]
+    config:
+      endpoint: ${OUTLOOK_MCP_URL:-http://ms365:3000/mcp}
 
 # Connecting an account from the chat (design/details/connect-in-chat.md): the provider sends the
 # sign-in back to dots, which passes it on with its own public address. serve believes that address

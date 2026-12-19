@@ -1,0 +1,17 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: gmail-get-thread
+  name: Gmail thread
+  description: "Read one Gmail thread in full, by the id a search returned."
+category: capability
+implementation:
+  type: mcp_tool
+  server: gmail
+  tool: get_thread
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0
