@@ -197,11 +197,13 @@ def test_resume_approve_continues_the_same_job_and_streams_only_what_follows(ser
     assert _notes(root) == "deploy on Thursday\n"
     assert model.calls == 2  # the model wasn't asked the first question again
     assert len(client.get("/jobs").json()) == 1  # resuming started no new job
+
     # The chat already showed the run up to the park; the resumed stream doesn't repeat it.
-    shown_before = [e["delta"] for e in first if e["type"] == "TEXT_MESSAGE_CONTENT"]
-    shown_after = [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"]
-    assert not any("waiting for approval" in d for d in shown_after)
-    assert any("waiting for approval" in d for d in shown_before)
+    def progress(stream: list[dict[str, Any]]) -> list[str]:
+        return [e["value"]["line"] for e in stream if e.get("name") == "swarmkit.progress"]
+
+    assert not any("waiting for approval" in line for line in progress(events))
+    assert any("waiting for approval" in line for line in progress(first))
     calls = [e for e in events if e["type"] == "TOOL_CALL_START"]
     assert [c["toolCallName"] for c in calls] == ["append-note"]
     item = FileReviewQueue(root).get(interrupt["id"])
@@ -285,3 +287,24 @@ def test_the_chat_answers_through_the_review_routes_own_function(
     _, interrupt = _park(client)
     _resume(client, [{"interruptId": interrupt["id"], "status": "cancelled"}])
     assert seen == ["reject"]
+
+
+def test_progress_is_a_log_and_the_answer_is_only_the_answer(served: Any) -> None:
+    """#1244: progress lines ran into the answer in every chat bubble, ids and all."""
+    client, _model, _root = served
+    first, interrupt = _park(client)
+    text = "".join(e["delta"] for e in first if e["type"] == "TEXT_MESSAGE_CONTENT")
+    assert text == "Waiting for your approval to run append_note."
+    assert "[root]" not in text and interrupt["id"] not in text
+    logged = [e for e in first if e["type"] == "CUSTOM"]
+    assert logged and all(e["name"] == "swarmkit.progress" for e in logged)
+    assert any("waiting for approval" in e["value"]["line"] for e in logged)
+
+    response = _resume(
+        client, [{"interruptId": interrupt["id"], "status": "resolved",
+                  "payload": {"action": "approve", "comment": "fine"}}],
+    )  # fmt: skip
+    events = _events(response.text)
+    answer = "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
+    assert "[root]" not in answer and "Job " not in answer
+    assert answer == events[-1]["result"]["output"]

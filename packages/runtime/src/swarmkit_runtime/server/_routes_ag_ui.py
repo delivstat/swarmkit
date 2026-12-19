@@ -1,11 +1,10 @@
 """`POST /api/ag-ui/run` — AG-UI protocol surface for frontends.
 
-See `design/details/ag-ui-protocol.md` + `docs/notes/ag-ui-integration.md`. v1 implements the
-subset of AG-UI's event vocabulary that can be faithfully produced from SwarmKit's existing
-string-based progress stream: Lifecycle (`RunStarted`, `RunFinished`, `RunError`) + Messages
-(`TextMessageStart`/`Content`/`End`). The richer events (tool calls, subagents, interrupts)
-need a structured event bus that lands in a follow-up — see the handoff guide's "Gotchas"
-section.
+See `design/details/ag-ui-protocol.md` + `docs/notes/ag-ui-integration.md`. A run streams AG-UI's
+lifecycle events, its tool calls (from the audit log, with screenshots as image links), the
+run's output as the assistant's message, and an interrupt when it parks for a person
+(`design/details/dots-operator.md`, `connect-in-chat.md`). Progress lines ("[root] thinking...")
+are `CUSTOM` events named `swarmkit.progress`, not message text (#1244).
 
 Governance invariant: an AG-UI run and a `/run/{topology}` run produce byte-identical audit
 output. We call the same `JobService.start()`; the only difference is the shape of the
@@ -48,6 +47,9 @@ ERR_INTERNAL = "internal"
 ERR_DEFERRED = "deferred"
 #: A run that serve lost mid-flight (a restart); it can be resumed from its checkpoint.
 ERR_INTERRUPTED = "interrupted"
+#: The `CUSTOM` event carrying one progress line ("[root] thinking..."): a log for clients that
+#: want one, kept out of the answer (#1244).
+PROGRESS_EVENT = "swarmkit.progress"
 
 #: Job states in which the run is still going, so the stream keeps following it. Every other
 #: state ends the stream: before #1198 only `completed` and `failed` did, and a run that stopped,
@@ -246,9 +248,10 @@ def _register_ag_ui_routes(app: FastAPI, job_store: JobStore) -> None:
         """Run a topology, streaming AG-UI events over SSE.
 
         Topology is picked from `context.topology` (AG-UI's `context` is open-key, so this is a
-        namespaced extension — no protocol departure). v1 translates SwarmKit's string progress
-        stream into AG-UI's Lifecycle + Messages events. Richer events (tool calls, subagents,
-        interrupts) land in a follow-up when the structured event bus ships.
+        namespaced extension — no protocol departure). The stream carries the run's lifecycle, its
+        tool calls, its output as the assistant's message (or one sentence on why there's none),
+        and an interrupt when it parks for a person. Progress lines are `CUSTOM` events named
+        `swarmkit.progress`, for clients that want a log.
         """
         if body.resume:
             return await _continue_from_chat(body, request, job_store)
@@ -473,9 +476,14 @@ async def _translate(
     Shape of what we emit:
         RUN_STARTED
         TEXT_MESSAGE_START
-        TEXT_MESSAGE_CONTENT  * one per progress line
+        CUSTOM swarmkit.progress  * one per progress line, and tool-call events as they happen
+        TEXT_MESSAGE_CONTENT      the run's output, or one sentence on why there's none
         TEXT_MESSAGE_END
-        RUN_FINISHED{success}   OR   RUN_ERROR
+        RUN_FINISHED{success | cancelled | interrupt}   OR   RUN_ERROR
+
+    Progress lines ("[root] thinking...") are a log, not the answer: sent as text they ran into the
+    answer in every chat bubble, ids and all (#1244). As `CUSTOM` events a client that wants a log
+    can show one, and every other client ignores them, as AG-UI says it should.
 
     Event-type naming follows the AG-UI spec: SCREAMING_SNAKE_CASE. CopilotKit's
     AbstractAgent and other AG-UI consumers silently drop events whose `type` does not
@@ -520,10 +528,10 @@ async def _translate(
         for event in current_events:
             yield _event(
                 {
-                    "type": "TEXT_MESSAGE_CONTENT",
+                    "type": "CUSTOM",
                     "timestamp": _now_ms(),
-                    "messageId": message_id,
-                    "delta": event,
+                    "name": PROGRESS_EVENT,
+                    "value": {"line": event, "messageId": message_id},
                 }
             )
             sent += 1
@@ -556,6 +564,13 @@ async def _translate(
             final_output = json.dumps(raw_output, ensure_ascii=False, indent=2)
         except (TypeError, ValueError):
             final_output = str(raw_output)
+    interrupts = (
+        pending_interrupts(workspace_root, job.id)
+        if job.status == "deferred" and workspace_root is not None
+        else []
+    )
+    if not final_output:
+        final_output = _why_no_output(job, interrupts)
     if final_output:
         yield _event(
             {
@@ -574,16 +589,34 @@ async def _translate(
         }
     )
 
-    interrupts = (
-        pending_interrupts(workspace_root, job.id)
-        if job.status == "deferred" and workspace_root is not None
-        else []
-    )
     yield _event(
         _closing_event(
             job, thread_id=thread_id, run_id=run_id, raw_output=raw_output, interrupts=interrupts
         )
     )
+
+
+def _why_no_output(job: Any, interrupts: list[dict[str, Any]]) -> str:
+    """One sentence for a run that ended without output, so the chat never shows an empty reply.
+    The details (the card, the job id to resume) travel on the closing event."""
+    if job.status == "completed":
+        return ""
+    if job.status == "stopped":
+        return "Stopped."
+    if job.status == "deferred" and interrupts:
+        waits = []
+        for item in interrupts:
+            meta = item.get("metadata") or {}
+            if item.get("reason") == "connect":
+                waits.append(f"Waiting for you to connect {meta.get('label') or 'an account'}.")
+            else:
+                waits.append(f"Waiting for your approval to run {meta.get('tool') or 'a tool'}.")
+        return " ".join(dict.fromkeys(waits))
+    if job.status == "deferred":
+        return "Waiting for a person before this can continue."
+    if job.status == "interrupted":
+        return "This run was interrupted. It can be continued."
+    return f"The run failed: {getattr(job, 'error', None) or 'unknown error'}"
 
 
 def _closing_event(
