@@ -1,0 +1,17 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: google-calendar-list-events
+  name: Google Calendar events
+  description: "List events on the person's Google Calendar in a time range."
+category: capability
+implementation:
+  type: mcp_tool
+  server: google-calendar
+  tool: list_events
+iam:
+  required_scopes:
+    - workspace:read
+provenance:
+  authored_by: human
+  version: 1.0.0

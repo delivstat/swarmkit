@@ -181,6 +181,51 @@ own. A run with no inbox to ask through fails with the old message, naming the c
 A server that can't start at boot because nobody has connected it stays configured: its tools are
 learned on the first call after connecting.
 
+## Which accounts an agent can offer
+
+"Check my mail" names no provider. Give each account a person connects for themselves a `label`
+(what the card and the agent call it) and a `category` (one kind, or a list when one account is
+several), and run the bundled **connections server**:
+
+```yaml
+credentials:
+  gmail:
+    source: oauth
+    label: Gmail
+    category: mail
+    config: { endpoint: https://gmailmcp.googleapis.com/mcp/v1 }
+  outlook:
+    source: oauth
+    label: Outlook
+    category: [mail, calendar]
+    config: { endpoint: https://outlook.example.com/mcp }
+
+mcp_servers:
+  - id: connections
+    transport: stdio
+    command: [swarmkit, connections-server, --workspace, .]
+    permission: readonly
+```
+
+Its one tool, `connections_list(category?)`, returns each account with a `category`:
+`{credential, label, categories, kind, connected}`. Machine tokens (no `category`) aren't listed.
+Use it through the reference skill `reference/skills/connections-list.yaml`.
+
+- **`connected` is for whoever is asking**, by the same rule a real call uses: a `global` account is
+  connected once its owner has signed in; a `per-user` account only for the person whose token it
+  is, and never when nobody is calling. `null` means the source can't tell without fetching the
+  secret (a vault).
+- **The runtime tells it who is asking** in the call's MCP `_meta` (`swarmkit/principal`), and only
+  when the server is `swarmkit connections-server` started over stdio. A server that merely names a
+  tool `connections_list` is never sent it.
+- **It only reads.** There's no "connect" tool: an account is connected when a call needs it and
+  the person signs in, so an agent can't open sign-in cards for something it isn't about to use.
+- Its answer is never cached: it changes whenever someone signs in.
+
+An agent's prompt then decides: one connected, use it; none connected and one offered, call it (the
+chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
+(`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
+
 ## Forgetting a token
 
 `DELETE /api/oauth/credentials/{credential_id}` removes the stored token for the caller as its owner

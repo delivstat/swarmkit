@@ -195,10 +195,13 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    address its workspace trusts. Single person (`identity: global`). Found and fixed on its own:
    `trusted_proxies` from `workspace.yaml` was never matched (#1236), and a chat run waited a dead
    minute before its card appeared (#1238). Guide: `docs/site/guides/connect-in-chat.md`.
-3. **Which provider:**
-   - `connections-list`;
-   - `label` and `category` in the schema;
-   - dots' workspace declaring Gmail, Google Calendar, Outlook.
+3. **Which provider (done, runtime 1.289.0, schema 1.63.0):** `label` and `category` (one kind or
+   a list) on credentials; the bundled `swarmkit connections-server`, told the caller in MCP
+   `_meta` only when it is that command over stdio; the `connections-list` reference skill; dots'
+   workspace declaring Gmail, Google Calendar and Outlook (Softeria's `ms-365-mcp-server`, compose
+   profile `outlook`) and a Mail Dot that asks "Gmail or Outlook?" only when it has to. Found and
+   fixed on their own: OAuth discovery missed RFC 9728's path-specific metadata, which is all
+   Google's servers publish (#1242), and AG-UI sent progress lines as the answer's text (#1244).
 4. **Secrets:**
    - the `stored` source;
    - the secret card;
@@ -215,5 +218,6 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
 Decided 2026-12-19, on the recommendations below.
 
 1. **Outlook's server:** slice 3 probes the Microsoft 365 MCP servers for mail and calendar, and whether Microsoft's sign-in lets SwarmKit register itself. If there's no remote server, dots declares a local one (`stdio`) with a `stored` or OAuth token. If Microsoft needs a registered app, the operator registers it once (`POST /api/oauth/clients`) and the docs say how.
+   **Found (2026-12-19):** Microsoft hosts no general Outlook MCP server (Agent 365 is preview and needs a Copilot licence). Softeria's `ms-365-mcp-server` (MIT) in HTTP mode publishes OAuth metadata and accepts dynamic registration, then hands the browser to Microsoft with the client's own redirect URI; SwarmKit's discovery, registration and login URL work against it unchanged. Its built-in Microsoft app suits a local try; for real use the operator registers an Entra app with dots' callback (`MS365_MCP_CLIENT_ID`). Google's servers publish metadata but no registration endpoint, so Google needs one registered client (`POST /api/oauth/clients`, issuer `https://accounts.google.com`).
 2. **How long a connect waits:** the same settings as approvals. `approvals.inline_wait_seconds` (default 60 s) holds the call open, which covers most sign-ins; after that the run parks until someone answers. No separate setting until a real need shows up.
 3. **Scopes the provider only shows at sign-in:** the card says "the provider will show what it asks for", and lists the scopes when the workspace declares them.

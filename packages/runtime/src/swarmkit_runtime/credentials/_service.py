@@ -31,6 +31,7 @@ __all__ = [
     "CredentialError",
     "CredentialService",
     "NotConnected",
+    "credentials_of",
     "has_token",
     "identity_of",
     "supports_per_user",
@@ -300,6 +301,50 @@ class CredentialService:
             f"`identity_claim`."
         )
 
+    def connections(self, category: str = "") -> list[dict[str, Any]]:
+        """The accounts a person connects for themselves, and whether the caller has.
+
+        `design/details/connect-in-chat.md` §3. A credential is listed only when it declares a
+        `category`: those are the accounts an agent may need a person to sign in to; machine tokens
+        stay out. "Connected" follows the same owner rule as resolving the credential for a real
+        call (`_owner_for`), so the list can't say "connected" for a call that would then ask. It
+        never carries a secret, an owner or anyone else's connection state.
+        """
+        out: list[dict[str, Any]] = []
+        for name in sorted(self._credentials):
+            entry = self._credentials[name]
+            kinds = _categories(entry)
+            if not kinds or (category and category not in kinds):
+                continue
+            out.append(
+                {
+                    "credential": name,
+                    "label": str(entry.get("label") or name),
+                    "categories": kinds,
+                    "kind": str(entry.get("source", "")),
+                    "connected": self.is_connected(name),
+                }
+            )
+        return out
+
+    def is_connected(self, name: str) -> bool | None:
+        """Whether resolving this credential now would find a secret, for the caller. None for a
+        source this can't tell without fetching the secret (a vault)."""
+        entry = self.entry(name)
+        source = str(entry.get("source", ""))
+        config = entry.get("config") or {}
+        if source == "oauth":
+            try:
+                owner = self._owner_for(name, config, identity_of(entry))
+            except CredentialError:
+                return False  # per-user with nobody calling: nobody to be connected for
+            return has_token(self.token_store, name, owner)
+        if source == "env":
+            return bool(os.environ.get(str(config.get("env", ""))))
+        if source == "file":
+            return bool(_read_file(str(config.get("path", ""))))
+        return None
+
     @staticmethod
     def _require(name: str, value: str | None, source: str) -> str:
         if not value:
@@ -316,6 +361,33 @@ def _read_file(path: str) -> str | None:
         return Path(path).expanduser().read_text(encoding="utf-8").strip()
     except OSError:
         return None
+
+
+def _categories(entry: Any) -> list[str]:
+    """A credential's `category`, one kind or several, as a list ([] when it declares none)."""
+    if not isinstance(entry, dict):
+        return []
+    value = entry.get("category")
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        return [str(v) for v in value if v]
+    return []
+
+
+def credentials_of(workspace: Any) -> dict[str, dict[str, Any]]:
+    """A resolved workspace's `credentials` block as plain dicts, as `CredentialService` reads it.
+
+    `mode="json"` so `source` arrives as "env", not `<Source.env: 'env'>`: resolution compares it
+    against strings. A plain `model_dump` once made every credential fail with "unknown source
+    'Source.env'", and unit tests missed it because they built the dict by hand."""
+    raw = getattr(workspace.raw, "credentials", None) or {}
+    if not hasattr(raw, "items"):
+        return {}
+    return {
+        k: (v if isinstance(v, dict) else v.model_dump(mode="json", exclude_none=True))
+        for k, v in dict(raw).items()
+    }
 
 
 def has_token(store: Any, credential_id: str, owner: str) -> bool:

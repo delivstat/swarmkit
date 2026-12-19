@@ -25,6 +25,12 @@ mcp_servers:
   - id: gate-validator
     transport: stdio
     command: ["uv", "run", "python", "-m", "swarmkit_runtime.gate_validator"]
+  # Which accounts a person can connect, and whether they have (skills/connections-list.yaml;
+  # design/details/connect-in-chat.md). Lists credentials with a `category`; none here yet.
+  - id: connections
+    transport: stdio
+    command: ["swarmkit", "connections-server", "--workspace", "."]
+    permission: readonly
 storage:
   checkpoints:
     backend: sqlite

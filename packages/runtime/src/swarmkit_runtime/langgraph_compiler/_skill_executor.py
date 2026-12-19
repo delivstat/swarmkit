@@ -434,6 +434,8 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         "upload",
         "add",
         "remove",
+        # Changes whenever someone signs in, including while a run is parked (connect-in-chat.md).
+        "connections_list",
     )
     tool_lower = tool_name.lower()
     cacheable = not any(sig in tool_lower for sig in _nocache_signals)

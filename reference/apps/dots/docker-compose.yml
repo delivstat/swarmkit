@@ -170,6 +170,25 @@ services:
         # The address the workspace's `server.trusted_proxies` names.
         ipv4_address: 172.31.249.10
 
+  # Outlook mail and calendar for the Mail Dot (design/details/connect-in-chat.md): Softeria's
+  # ms-365-mcp-server (MIT), read-only, mail and calendar tools only. Started only with
+  # `docker compose --profile outlook up`. The browser opens its sign-in page, which hands over to
+  # Microsoft, so it's published on 3931 and told that address. Its built-in Microsoft app suits a
+  # local try; for real use register your own Entra app with dots' {origin}/auth/mcp/callback as a
+  # redirect URI and set MS365_MCP_CLIENT_ID (and MS365_MCP_CLIENT_SECRET for a confidential app).
+  ms365:
+    profiles: [outlook]
+    image: node:22-alpine
+    command: [npx, -y, "@softeria/ms-365-mcp-server@0.131.1", --http, "3000", --preset, outlook, --read-only]
+    environment:
+      - MS365_MCP_PUBLIC_URL=${OUTLOOK_PUBLIC_URL:-http://localhost:3931}
+      - MS365_MCP_CLIENT_ID=${MS365_MCP_CLIENT_ID:-}
+      - MS365_MCP_CLIENT_SECRET=${MS365_MCP_CLIENT_SECRET:-}
+      - MS365_MCP_TENANT_ID=${MS365_MCP_TENANT_ID:-common}
+    ports:
+      - "127.0.0.1:3931:3000"
+    restart: unless-stopped
+
 networks:
   # Only serve and dots join it, with a fixed subnet, so serve trusts dots' forwarded headers
   # without trusting anything else on the host (the Cloudflare tunnel reaches serve on 8099
