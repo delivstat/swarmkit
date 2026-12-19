@@ -163,7 +163,7 @@ def test_resume_shares_the_run_machinery() -> None:
     src = (Path(__file__).resolve().parents[1] / "src/swarmkit_runtime/server/_jobs.py").read_text()
 
     assert "resume: bool = False" in src
-    assert "rt.resume(job.topology, job.id, max_steps=max_steps)" in src
+    assert "rt.resume(job.topology, job.id, max_steps=max_steps, labels=job.labels or None)" in src
 
 
 def test_only_a_parked_job_resumes() -> None:

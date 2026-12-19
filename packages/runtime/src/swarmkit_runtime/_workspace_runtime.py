@@ -1229,11 +1229,14 @@ class WorkspaceRuntime:
         thread_id: str,
         *,
         max_steps: int = 50,
+        labels: dict[str, str] | None = None,
     ) -> RunResult:
         """Resume a previously checkpointed run.
 
         Rehydrates graph state from the SQLite checkpoint and continues
-        execution from where it was interrupted (e.g., after HITL defer).
+        execution from where it was interrupted (e.g., after HITL defer). *labels* are the run's
+        own, as it started with them: a chat run's label is what makes it park at once on its next
+        card (#1259), and its `context.*` labels scope its tools.
         """
         await self._ensure_checkpointer()
         graph = self.compile(topology_name)
@@ -1246,7 +1249,7 @@ class WorkspaceRuntime:
         # checker too — a resumed run must be stoppable exactly like a first one.
         _resume_scope_token = (
             set_current_run_id(thread_id),
-            set_current_labels(None),
+            set_current_labels(labels),
             set_stop_checker(self._stop_checker(thread_id)),
             set_agent_context(self._agent_context(topology_name)),
             set_run_tracker(CircuitBreakerTracker(limits_from_workspace(self._workspace.raw))),
