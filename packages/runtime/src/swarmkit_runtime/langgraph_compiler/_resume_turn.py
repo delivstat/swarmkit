@@ -85,16 +85,24 @@ async def resume_parked_turn(
         return CompletionResponse(content=list(blocks), stop_reason="tool_use", usage=Usage())
 
     if item is not None and item.status == "approved":
-        with resumed_answer(item):
-            ran = await _handle_skill_tool_calls(
-                one(turn.parked),
-                agent,
-                model_provider,
-                model_name,
-                mcp_manager=mcp_manager,
-                command_packs=command_packs,
-                governance=governance,
-            )
+        try:
+            with resumed_answer(item):
+                ran = await _handle_skill_tool_calls(
+                    one(turn.parked),
+                    agent,
+                    model_provider,
+                    model_name,
+                    mcp_manager=mcp_manager,
+                    command_packs=command_packs,
+                    governance=governance,
+                )
+        except TurnParked as parked:
+            # The same call parks again for something else: connected, it now needs approval
+            # (connect-in-chat §4). Park the turn where it was, with the calls after it still to
+            # run, so the next answer resumes it once more.
+            parked.done = [*turn.done, *parked.done]
+            parked.rest = [*parked.rest, *turn.rest]
+            raise parked.at(turn.messages, turn.response) from None
         parked_results = ran or []
     else:
         # Not run, whatever the tier now says: a person said no, or nobody said yes.
