@@ -661,6 +661,8 @@ There are TWO memory subsystems and they are not interchangeable. **Governed mem
 - [Getting an image to a model](https://delivstat.github.io/swarmkit/guides/getting-an-image-to-a-model/): attachments vs the `view_image` tool, and the silent failure mode.
 - [Disposable desktops](https://delivstat.github.io/swarmkit/guides/disposable-desktops/): a `desktops` block plus `swarmkit desktop-server` let an agent create, operate (screenshot, click, type, key, scroll) and destroy a sandboxed Linux desktop; isolation, lifecycle, and what isn't built yet.
 - [Desktop stacks: how-to recipes](https://delivstat.github.io/swarmkit/guides/desktop-stacks/): give a desktop the services it needs. Five complete recipes: reach a VPN (`network: host`), a seeded database, a web app in Firefox, a stack pinned by a skill, a stack the agent writes and a person approves; troubleshooting. Runnable example: `examples/desktop-order-desk/`.
+- [Answer from files attached in a chat](https://delivstat.github.io/swarmkit/guides/files-in-a-chat/): each chat's files go to a simple-kb base of its own; a server scoped to the run (`{run.context.kb}`) lets the agent search and cite that chat's files and nothing else. Worked example: dots' Files Dot.
+- [Connect an account from the chat](https://delivstat.github.io/swarmkit/guides/connect-in-chat/): a call needing an account nobody connected parks the run with an AG-UI interrupt of `reason: "connect"`; the app shows a sign-in card, proxies `POST /api/oauth/login` and `/auth/mcp/callback` with `X-Forwarded-Host` (believed only from `server.trusted_proxies`), and resumes with `{"action": "connected"}`. No token reaches the chat, the model or the browser. Worked example: dots' connect card.
 - [Desktops and desktop stacks reference](https://delivstat.github.io/swarmkit/reference/desktops/): every `desktops` field with type and default, every tool's arguments and returns, the compose rules for operator and agent stacks (the allowed key list), the `agent:<name>@<hash16>` reference, lifecycle, audit events, and every error word for word with its fix. Read this before writing desktop or stack config.
 - [Sterling OMS workspace](https://github.com/delivstat/swarmkit/blob/main/docs/guides/sterling-oms-workspace.md): building domain-specific agent workspaces with knowledge bases.
 - [Model selection](https://github.com/delivstat/swarmkit/blob/main/docs/guides/model-selection.md): pricing comparison, per-agent config, env vars.
@@ -3997,7 +3999,8 @@ the same way a `strict` call asks for approval (`design/details/connect-in-chat.
 2. It waits inline for `approvals.inline_wait_seconds` (60 s by default). If a token appears in that
    time — the person signed in on the Connections page — the call goes on at once. A run started
    from a chat skips this wait and parks straight away, so the chat shows its card at once.
-3. Otherwise the run **parks**, like a `strict` call (`credential.connect_parked`). Over AG-UI the
+3. Otherwise the run **parks**, like a `strict` call (`credential.connect_parked`). A chat app
+   shows a sign-in card for it: see [Connect an account from the chat](../guides/connect-in-chat.md). Over AG-UI the
    run ends with an interrupt of `reason: "connect"`; its metadata names the credential, label and
    endpoint (what `POST /api/oauth/login` takes) and never a token or the call's arguments.
 4. The answer is **connected** or **declined**. "Connected" is recorded as an approval and checked

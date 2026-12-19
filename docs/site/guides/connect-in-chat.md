@@ -1,0 +1,93 @@
+# Connect an account from the chat
+
+A person asks for something that needs an account nobody has connected ("check my mail"). Instead of failing, the run pauses and the chat shows a card: **Sign in to Gmail**. They sign in in a popup, and the same run carries on with their mail. They never leave the chat, and no token ever passes through the chat, the model or your app's browser code.
+
+The dots reference app does exactly this (`reference/apps/dots`, design `design/details/connect-in-chat.md`). Its connect card is the worked example below.
+
+<video controls muted playsinline width="100%" src="../../img/dots/connect-in-chat.mp4"></video>
+
+*Ask, decline once, ask again and sign in: the same run carries on. Real serve and a fake mail provider that does real OAuth (PKCE, a consent page, a token only it accepts); the agent's moves are scripted, so the recording needs no model.*
+
+## How the pieces fit
+
+| Step | Who | What |
+| --- | --- | --- |
+| 1. Ask | the agent | calls a tool on a server whose OAuth credential has no token yet |
+| 2. Pause | serve | puts a **connect item** in the review inbox and parks the run; the AG-UI stream ends with an interrupt of `reason: "connect"` |
+| 3. Sign in | your app | shows a card; its button starts the login through serve and opens the provider in a popup |
+| 4. Return | the provider → your app → serve | the provider sends the popup to your app's `/auth/mcp/callback`, which passes it to serve; serve exchanges the code and stores the token |
+| 5. Carry on | your app | the popup reports back; the card resumes the run with `{"action": "connected"}`, and the call runs |
+
+A run started from a chat parks at once, without waiting out `approvals.inline_wait_seconds`, so the card appears as soon as the agent needs the account.
+
+## 1. Declare the connection
+
+```yaml
+# workspace.yaml
+credentials:
+  gmail:
+    source: oauth
+    config:
+      endpoint: https://gmailmcp.googleapis.com/mcp/v1
+
+mcp_servers:
+  - id: gmail
+    transport: http
+    endpoint: https://gmailmcp.googleapis.com/mcp/v1
+    credentials_ref: gmail
+    permission: readonly
+
+server:
+  # The peers whose X-Forwarded-Host serve believes: your app's server, and nothing else.
+  trusted_proxies: [127.0.0.1, "::1"]
+```
+
+Nobody has to connect it first. Until someone does, the server waits; the first call that needs it asks.
+
+## 2. Show the card
+
+The interrupt carries everything the card needs, filled in from the workspace, never from the model:
+
+```json
+{
+  "id": "connect-9e2a31c5f9c6",
+  "reason": "connect",
+  "message": "gmail isn't connected. Agent 'root' needs it to call gmail/search_mail.",
+  "metadata": {"credential": "gmail", "label": "gmail", "endpoint": "https://gmailmcp.googleapis.com/mcp/v1", "kind": "oauth", "jobId": "…"}
+}
+```
+
+It never carries a token, the credential's owner or the call's arguments. dots builds its card from it in `lib/connect.ts` and `components/chat/connect-card.tsx`.
+
+## 3. Start the sign-in through your server
+
+Your server proxies two routes to serve, with your app's own public address in forwarded headers:
+
+```text
+POST /api/connect/login   →  POST {serve}/api/oauth/login  {"credential_id": "gmail", "endpoint": "…"}
+GET  /auth/mcp/callback   →  GET  {serve}/auth/mcp/callback?<the provider's query>
+```
+
+- **Forward** `X-Forwarded-Host` and `X-Forwarded-Proto` (the address the person's browser used) and `Origin` (the page that started the login). serve builds the redirect URI from them, so the provider sends the popup back to your app, not to serve's internal address.
+- **Trust only your server:** serve believes forwarded headers only from a peer in `server.trusted_proxies`. Anyone else's are ignored, since believing them would let a caller choose where a sign-in's code goes. Or set `server.public_url` if your app has one fixed address.
+- **Register that address** with the provider as the redirect URI, when it doesn't let SwarmKit register itself.
+
+dots does this in `app/api/connect/login/route.ts` and `app/auth/mcp/callback/route.ts`. In its compose stack, dots reaches serve over a small network of its own, from a fixed address the workspace trusts (`docker-compose.yml`, `dots-proxy`).
+
+## 4. Open the popup, then resume
+
+- **Open the popup inside the click**, before the login call returns, or the browser blocks it. Point it at the provider's URL once your server has it.
+- **Listen for the popup's message:** `{swarmkitOAuth: true}` on success, `false` on failure. serve's page posts it only to the page that started the login; check `event.origin` is your app's own.
+- **Resume the run** with the AG-UI resume entry `{interruptId, status: "resolved", payload: {"action": "connected"}}`. serve checks a token really is stored: answering `connected` before signing in gets a 409.
+- **"Not now"** resumes with `{"action": "declined"}`. The agent is told the person chose not to connect, and not to ask again in this run.
+
+## Checking it
+
+- **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with a fake mail provider and a scripted agent. `reference/apps/dots/scripts/connect-flow.mjs` declines once, signs in, checks the same run reads the mail, and scans every response the browser received for the provider's tokens.
+- **Untrusted forwarded headers:** a login from a peer not in `trusted_proxies` gets serve's own address as its redirect URI, whatever headers it sends.
+
+## Limits
+
+- **OAuth only, for now.** Services that use an API key or password get a password-style card in a later step.
+- **One person.** In single-person mode the token belongs to whoever signs in; per-person accounts come with signed-in identities (design slice 5).
+- **The label** is the credential's name until workspaces can give one (`Gmail`, `Outlook`), which comes with the provider list.

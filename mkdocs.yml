@@ -38,6 +38,7 @@ nav:
     - "Disposable desktops": guides/disposable-desktops.md
     - "Desktop stacks: how-to recipes": guides/desktop-stacks.md
     - "Answer from files attached in a chat": guides/files-in-a-chat.md
+    - "Connect an account from the chat": guides/connect-in-chat.md
   - Examples:
     - "SDLC example (video walkthrough)": sdlc-example/index.html
   - Tutorials:

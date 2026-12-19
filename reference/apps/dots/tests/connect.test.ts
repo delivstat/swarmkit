@@ -1,0 +1,91 @@
+import { connectRequestOf, forwardedHeaders, loginBody, oauthResult } from "@/lib/connect";
+import { describe, expect, it } from "vitest";
+
+const connect = {
+	id: "connect-abc",
+	reason: "connect",
+	message: "Gmail isn't connected. Agent 'mail' needs it to call gmail/search_mail.",
+	metadata: {
+		credential: "gmail",
+		label: "Gmail",
+		endpoint: "https://gmailmcp.googleapis.com/mcp/v1",
+		kind: "oauth",
+	},
+};
+
+describe("connectRequestOf", () => {
+	it("reads a connect interrupt", () => {
+		expect(connectRequestOf(connect)).toEqual({
+			id: "connect-abc",
+			credential: "gmail",
+			label: "Gmail",
+			endpoint: "https://gmailmcp.googleapis.com/mcp/v1",
+			message: connect.message,
+		});
+	});
+	it("ignores an approval", () => {
+		expect(connectRequestOf({ ...connect, reason: "tool_approval" })).toBeUndefined();
+	});
+	it("falls back to the credential's name", () => {
+		const m = { ...connect.metadata, label: undefined };
+		expect(connectRequestOf({ ...connect, metadata: m })?.label).toBe("gmail");
+	});
+	it("refuses an endpoint that isn't http(s)", () => {
+		const m = { ...connect.metadata, endpoint: "javascript:alert(1)" };
+		expect(connectRequestOf({ ...connect, metadata: m })).toBeUndefined();
+	});
+});
+
+describe("loginBody", () => {
+	it("maps the card's fields to serve's", () => {
+		expect(loginBody({ credential: "gmail", endpoint: "https://x.example/mcp" })).toEqual({
+			credential_id: "gmail",
+			endpoint: "https://x.example/mcp",
+		});
+	});
+	it("names what's wrong", () => {
+		expect(loginBody({ credential: "../x", endpoint: "https://x" })).toEqual({
+			error: "bad_credential",
+		});
+		expect(loginBody({ credential: "gmail", endpoint: "file:///etc/passwd" })).toEqual({
+			error: "bad_endpoint",
+		});
+	});
+});
+
+describe("forwardedHeaders", () => {
+	it("passes dots' public address and the page's origin", () => {
+		const h = new Headers({ host: "localhost:3500", origin: "http://localhost:3500" });
+		expect(forwardedHeaders(h, new URL("http://localhost:3500/api/connect/login"))).toEqual({
+			"x-forwarded-host": "localhost:3500",
+			"x-forwarded-proto": "http",
+			origin: "http://localhost:3500",
+		});
+	});
+	it("keeps the address a proxy in front of dots saw", () => {
+		const h = new Headers({
+			host: "dots:3000",
+			"x-forwarded-host": "dots.example.com, dots:3000",
+			"x-forwarded-proto": "https",
+		});
+		expect(forwardedHeaders(h, new URL("http://dots:3000/x"))).toEqual({
+			"x-forwarded-host": "dots.example.com",
+			"x-forwarded-proto": "https",
+		});
+	});
+});
+
+describe("oauthResult", () => {
+	it("accepts the popup's message from dots' own origin", () => {
+		const own = "http://localhost:3500";
+		expect(oauthResult({ origin: own, data: { swarmkitOAuth: true } }, own)).toBe(true);
+		expect(oauthResult({ origin: own, data: { swarmkitOAuth: false } }, own)).toBe(false);
+	});
+	it("ignores any other page", () => {
+		const own = "http://localhost:3500";
+		expect(
+			oauthResult({ origin: "https://evil.example", data: { swarmkitOAuth: true } }, own),
+		).toBeUndefined();
+		expect(oauthResult({ origin: own, data: "hello" }, own)).toBeUndefined();
+	});
+});

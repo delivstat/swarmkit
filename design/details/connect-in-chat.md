@@ -189,11 +189,12 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
      `server.trusted_proxies` build the redirect URI; the popup's message goes to the login's
      origin. Found on the way and fixed on its own: the callback page didn't escape its message
      (#1233).
-2. **The connect card in dots:**
-   - the `/api/connect/*` and callback proxies;
-   - the automatic resume;
-   - the fake provider, the browser test, the recording.
-   - Single person (`identity: global`).
+2. **The connect card in dots (done):** the `/api/connect/login` and `/auth/mcp/callback` proxies;
+   the card and its automatic resume; a fake provider doing real OAuth, the browser test
+   (`scripts/connect-flow.mjs`) and the recording; dots' compose stack reaching serve from a fixed
+   address its workspace trusts. Single person (`identity: global`). Found and fixed on its own:
+   `trusted_proxies` from `workspace.yaml` was never matched (#1236), and a chat run waited a dead
+   minute before its card appeared (#1238). Guide: `docs/site/guides/connect-in-chat.md`.
 3. **Which provider:**
    - `connections-list`;
    - `label` and `category` in the schema;
