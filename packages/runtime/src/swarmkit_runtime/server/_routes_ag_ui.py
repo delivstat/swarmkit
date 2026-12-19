@@ -609,6 +609,8 @@ def _why_no_output(job: Any, interrupts: list[dict[str, Any]]) -> str:
             meta = item.get("metadata") or {}
             if item.get("reason") == "connect":
                 waits.append(f"Waiting for you to connect {meta.get('label') or 'an account'}.")
+            elif item.get("reason") == "add":
+                waits.append(f"Waiting for you to add {meta.get('label') or 'a provider'}.")
             else:
                 waits.append(f"Waiting for your approval to run {meta.get('tool') or 'a tool'}.")
         return " ".join(dict.fromkeys(waits))

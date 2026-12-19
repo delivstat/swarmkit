@@ -53,6 +53,7 @@ from swarmkit_runtime.commands import (
     parse_command_packs,
 )
 from swarmkit_runtime.credentials import CredentialService
+from swarmkit_runtime.credentials._connections_server import addable_of
 from swarmkit_runtime.credentials._service import credentials_of
 from swarmkit_runtime.governance import (
     CircuitBreakerTracker,
@@ -596,6 +597,7 @@ class WorkspaceRuntime:
                 workspace_root=ws_root,
                 credential_service=credential_service,
                 approvals=InboxToolApprovals(FileReviewQueue(ws_root)),
+                addable=addable_of(workspace),
             )
             if mcp_configs
             else None

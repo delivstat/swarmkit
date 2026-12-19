@@ -184,8 +184,12 @@ class MCPClientManager:
         workspace_root: Path | None = None,
         credential_service: Any = None,
         approvals: Any = None,
+        addable: tuple[str, ...] = (),
     ) -> None:
         self._configs = servers or {}
+        #: The workspace's `connections.addable`: catalogue bundles a chat may ask to add
+        #: (connect-in-chat.md §4). A `connections_add` naming anything else is refused.
+        self.addable: tuple[str, ...] = addable
         #: Who approves a call to a `strict` server (`mcp/_approvals.py`). None means no one can,
         #: so `strict` calls are denied: the tier fails closed.
         self.approvals: Any = approvals
@@ -1129,6 +1133,8 @@ DESKTOP_RUN_META = "swarmkit/run_id"
 #: The connections server's listing and the ``_meta`` key carrying the caller
 #: (``swarmkit_runtime.credentials._connections_server``; connect-in-chat.md §3).
 CONNECTIONS_LIST = "connections_list"
+#: The connections server's "add a provider" request, which the runtime turns into a card (§4).
+CONNECTIONS_ADD = "connections_add"
 CONNECTIONS_PRINCIPAL_META = "swarmkit/principal"
 
 _logger = logging.getLogger(__name__)

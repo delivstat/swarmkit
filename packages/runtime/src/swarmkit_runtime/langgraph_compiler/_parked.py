@@ -65,6 +65,8 @@ def waiting_for(tool_name: str, review_id: str) -> str:
     """What a parked call waits for, in a person's words: an approval, or an account to connect
     (a connect item's id starts ``connect-``; connect-in-chat.md §1)."""
     if review_id.startswith("connect-"):
+        if tool_name == "connections_add":  # an "add a provider" card (§4)
+            return "a person to approve adding a provider"
         return f"an account to be connected for {tool_name}"
     return f"approval of {tool_name}"
 

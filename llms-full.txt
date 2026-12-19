@@ -86,10 +86,11 @@ This file is also published on the docs site at <https://delivstat.github.io/swa
 
 **Two tiers.** This `llms.txt` is the compact, link-first map. Its companion **[`llms-full.txt`](https://delivstat.github.io/swarmkit/llms-full.txt)** inlines the *full text* of the playbook, all 11 artifact references, and the core design notes into one file — fetch it once and you have the entire corpus, no link-following. Use `llms.txt` to navigate; use `llms-full.txt` when you want everything in context at once.
 
-**Status:** runtime v1.291.1 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 28 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
+**Status:** runtime v1.292.0 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 29 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
 
 ## Recent changes (newest first, by runtime version)
 
+- **1.292.0** — **feat(runtime):** add a provider from the chat (connect-in-chat slice 6a, #1257). `connections: addable: [bundle ids]` offers skill-catalogue bundles that carry a `credential:` block; `connections_list` lists them with `addable: true`; `connections_add(bundle)` parks the run on an add card (AG-UI interrupt `reason: "add"`) whose address and permission come from the catalogue, never the agent; `POST /api/connect/add` (admin) writes the bundle, grants `server:<id>` to the asking agent and reloads, and the resumed run carries on with the new skills. Schema 1.65.0.
 - **1.291.1** — **fix(runtime):** a resumed run keeps its labels (#1259). A chat run that parked once and then needed a second card waited the inline 60 s before the card appeared, because `resume` dropped the `ag_ui.thread_id` label that makes a chat run park at once; its `context.*` labels were lost too.
 - **1.291.0** — **feat(runtime):** each person connects their own accounts (connect-in-chat slice 5). Signing in (`POST /api/oauth/login`) is the `run` tier for an `identity: per-user` account and needs `serve:admin` for a shared one; an AG-UI chat (`/api/ag-ui/run`, `/attach`) is `run`, not `admin` (#1253); `GET /api/oauth/my-credentials` gives each account's `label`. dots signs every request to serve with a five-minute ES256 JWT naming the signed-in person when `DOTS_SERVE_AUTH=jwt` (JWKS at `/api/auth/jwks`), adds people with `DOTS_USERS`, and keys a chat's files to the person. Runs aren't yet scoped to people (#1254).
 - **1.290.1** — **fix(runtime):** `swarmkit serve` no longer drops an MCP server whose credential is `identity: per-user` at startup, when nobody is calling: it stays configured and connects at each caller's call, so per-person accounts work under serve (#1251).
@@ -1412,6 +1413,7 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `model_providers` | Python-class registrations (`class`, `provider_id`, `config`) for a custom `ModelProvider`. The usual way to add a provider is a YAML file in `<workspace>/providers/` — see [Model provider](model-provider.md). |
 | `credentials` | Named credential **references** (never literals): each `{ source, config }` where `source` is `env`, `file`, `oauth` (a token obtained by logging in from the portal, stored encrypted per owner and refreshed before a run — see [Connections](connections.md)) or `stored` (a key or app password a person enters once, from a chat's card or `PUT /api/connect/{credential}/secret`, kept encrypted per owner; `config.hint` says where to find it). `identity` (`global` or `per-user`) says whose it is; `label` and `category` (one kind or a list) mark an account a person connects for themselves, which `swarmkit connections-server` lists for agents ([Which accounts an agent can offer](connections.md#which-accounts-an-agent-can-offer)). The cloud sources (`hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin`) are accepted by the schema and refused at resolution until a `SecretsProvider` is wired for them. |
 | `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`), and `run_context` (`{key: pattern}`: an `http` endpoint may read `{run.context.<key>}`, so each run connects to its own URL — see [Servers scoped to the run](#servers-scoped-to-the-run)). |
+| `connections` | `addable`: skill-catalogue bundle ids a person may add from the chat; each bundle carries its server, skills and the credential it needs (see [Adding a provider from the chat](connections.md#adding-a-provider-from-the-chat)). |
 | `storage` | Backends for `checkpoints`, `audit`, `runtime` (jobs/conversations/usage), `artifacts`, `memory`, `fleet` and `knowledge_bases` (`default_backend: sqlite \| postgres`) — each `sqlite` or `postgres`, following `storage.runtime` unless they declare their own block ([Storage](storage.md)). `storage.artifacts` additionally takes `database_url` (override the inherited connection URL) or, for the `s3` backend, `bucket` (needs the `boto3` optional dependency). |
 | `context_compression` | Opt-in read-side compression of bulk tool output: `backend` (`off` default / `columnar` / `headtail` / `plugin`, the last with `backend_class`), `min_bytes` (below which nothing is compressed), and `overrides[]` per surface — each with `match` (tool name glob) or `match_server` (glob on the backing MCP server id, e.g. `logs-*`) and its own `backend` / `min_bytes`. |
 | `planning` / `synthesis` | Workspace-default planning and synthesis config, overridable per topology. |
@@ -3661,7 +3663,7 @@ docker run -v ./workspace:/workspace \
 
 # HTTP API
 
-Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 125 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
+Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 126 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
 
 Paths are relative to the server root. `{...}` segments are path parameters.
 
@@ -3806,6 +3808,7 @@ Paths are relative to the server root. `{...}` segments are path parameters.
 | `PUT` | `/api/archetypes/{archetype_id}` | Replace an archetype's YAML; validated before it is written. |
 | `GET` | `/api/archetypes/{archetype_id}/yaml` | An archetype's YAML as written on disk. |
 | `GET` | `/api/artifacts/raw/{ref}` | An artifact's bytes with its media type, so an `<img src>` can show a screenshot. |
+| `POST` | `/api/connect/add` | Add the provider a chat's "add a provider" card asks for (connect-in-chat.md §4). |
 | `PUT` | `/api/connect/{credential_id}/secret` | Keep a secret a person entered for a `stored` credential (connect-in-chat.md §5). |
 | `PUT` | `/api/contracts/{contract_id}` | Replace a contract's YAML; validated before it is written. |
 | `GET` | `/api/contracts/{contract_id}/yaml` | A contract's YAML as written on disk. |
@@ -4078,6 +4081,42 @@ Use it through the reference skill `reference/skills/connections-list.yaml`.
 An agent's prompt then decides: one connected, use it; none connected and one offered, call it (the
 chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
 (`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
+
+## Adding a provider from the chat
+
+A person may name a provider the workspace doesn't have yet. List the ones they may add, by
+[skill-catalogue](https://github.com/delivstat/swarmkit-skills) bundle id:
+
+```yaml
+connections:
+  addable: [gmail, google-calendar]
+```
+
+- **The bundle carries everything:** its MCP server, its skills, and a `credential:` block (the
+  same fields as a `credentials:` entry, plus an optional `id`, which defaults to the server's
+  `credentials_ref`). A bundle without a `credential:` block, or whose credential the workspace
+  already declares, isn't offered.
+- **`connections_list` lists them too**, as rows with `addable: true`, `bundle`, `label`,
+  `categories`, `endpoint` and `permission`; `connected` is always false. The category filter
+  applies.
+- **Asking is a tool call:** `connections_add(bundle)` (reference skill
+  `reference/skills/connections-add.yaml`). The runtime answers it, never the server: a bundle not
+  in `addable` is refused; otherwise the run parks on an **add card** (review item kind `add`, id
+  `connect-…`; AG-UI interrupt `reason: "add"`, answers `added` or `declined`). The card's
+  provider name, server address, permission tier and skills come from the catalogue, not from the
+  agent's arguments, so a prompt injected into a mail can't send a person's sign-in elsewhere.
+- **Adding is a person's act:** `POST /api/connect/add {review_id}` (admin). It writes the bundle's
+  credential, server and skills to the workspace, grants `server:<id>` to the agent that asked
+  (in its topology's `skills`, or `skills_additional` when it has an archetype), and reloads. Then
+  resume with `added`; serve refuses that answer (409) until the server really is there.
+- **The run carries on with the new skills:** a resume compiles the topology afresh, so the agent
+  is told "{label} was added. Its skills are yours now: …" and its next call can use them. That
+  call usually needs a sign-in, so the next card is the ordinary connect card.
+- **Declined:** the agent is told it wasn't added and not to ask again in this run. Nothing is
+  written.
+- **Any address the agent names isn't supported.** Only catalogue bundles can be added this way;
+  an arbitrary server would need a skill authored for it first (a later slice in
+  `design/details/connect-in-chat.md`).
 
 ## More than one person
 

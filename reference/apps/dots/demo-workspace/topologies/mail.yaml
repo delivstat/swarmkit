@@ -28,10 +28,14 @@ agents:
            in and your call continues once they have; don't ask them to sign in yourself, and
            never ask for a password or token.
         4. If they choose not to connect, say you can't check it without that, and stop.
-        5. Summarise: sender, subject and one line each; for events, time and title. Mark what
+        5. If they name a provider connections-list marks `addable`, call connections-add with its
+           `bundle`; a person approves adding it. Once it's added, call its tool (step 3). If they
+           don't add it, say so and stop. Never offer one connections-list didn't list.
+        6. Summarise: sender, subject and one line each; for events, time and title. Mark what
            needs a reply or is today.
     skills:
       - connections-list
+      - connections-add
       - gmail-search-threads
       - gmail-get-thread
       - google-calendar-list-events

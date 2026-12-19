@@ -121,3 +121,49 @@ export function oauthResult(
 	const data = event.data as { swarmkitOAuth?: unknown } | null;
 	return typeof data?.swarmkitOAuth === "boolean" ? data.swarmkitOAuth : undefined;
 }
+
+// Adding a provider from the chat (connect-in-chat.md §4). A Dot that asks to add a provider the
+// workspace offers but doesn't have ends with an interrupt of `reason: "add"`. Its bundle, server
+// address, permission and skills come from the skill catalogue, never the model's words.
+
+export interface AddRequest {
+	id: string;
+	/** The catalogue bundle, e.g. `notion`. */
+	bundle: string;
+	label: string;
+	/** Where the provider's server is: shown in full, so the person sees where they'll sign in. */
+	endpoint: string;
+	/** `readonly` when the provider's tools can only read. */
+	permission: string;
+	skills: string[];
+	message: string;
+}
+
+const BUNDLE = /^[a-z][a-z0-9-]{0,99}$/;
+const REVIEW_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** The add request an interrupt carries, or undefined for any other interrupt. */
+export function addRequestOf(i: Interrupt): AddRequest | undefined {
+	if (i.reason !== "add") return undefined;
+	const m = i.metadata ?? {};
+	const bundle = typeof m.bundle === "string" ? m.bundle : "";
+	if (!BUNDLE.test(bundle) || !REVIEW_ID.test(i.id)) return undefined;
+	const label = typeof m.label === "string" && m.label ? m.label : bundle;
+	const skills = Array.isArray(m.skills) ? m.skills.filter((s) => typeof s === "string") : [];
+	return {
+		id: i.id,
+		bundle,
+		label,
+		endpoint: typeof m.endpoint === "string" ? m.endpoint : "",
+		permission: typeof m.permission === "string" ? m.permission : "",
+		skills: skills as string[],
+		message: i.message ?? `The assistant asks to add ${label}.`,
+	};
+}
+
+/** The body dots sends to serve's add route, or an error naming what's wrong. */
+export function addBody(body: unknown): { review_id: string } | { error: string } {
+	const id = (body as { reviewId?: unknown } | null)?.reviewId;
+	if (typeof id !== "string" || !REVIEW_ID.test(id)) return { error: "bad_review_id" };
+	return { review_id: id };
+}

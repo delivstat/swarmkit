@@ -188,6 +188,21 @@
         "$ref": "#/$defs/mcp_server"
       }
     },
+    "connections": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which accounts a chat may add, beyond those `credentials` declares (design/details/connect-in-chat.md §4). Nothing is offered unless listed here.",
+      "properties": {
+        "addable": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "description": "Skill-catalogue bundle ids a person may add from the chat. `connections-list` offers the ones not yet in the workspace, in the category asked for; adding one needs a person with `serve:admin` to approve it, and grants the bundle to the agent that asked."
+        }
+      }
+    },
     "command_packs": {
       "type": "array",
       "items": {

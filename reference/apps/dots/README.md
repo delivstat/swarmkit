@@ -116,7 +116,7 @@ When a Dot needs an account nobody has connected ("check my mail"), the run paus
 
 serve's own portal then needs a token too, so it stops working as a page you open directly. Runs aren't yet limited to the person who started them (#1254).
 
-To try it without real accounts or paid model calls, serve the demo workspace with fake providers standing in for Gmail and Outlook (real OAuth: PKCE, a consent page, a token only each accepts), a third, Work mail, that takes an app password (added to the demo's copy only), and a scripted Mail Dot:
+To try it without real accounts or paid model calls, serve the demo workspace with fake providers standing in for Gmail and Outlook (real OAuth: PKCE, a consent page, a token only each accepts), a third, Work mail, that takes an app password (added to the demo's copy only), a fourth, Fernmail, that the workspace doesn't have but offers to add (from a one-bundle demo catalogue), and a scripted Mail Dot:
 
 ```bash
 # terminal 1 — in the main repo
@@ -126,7 +126,9 @@ uv run python packages/runtime/demos/dots_connect_serve.py --port 8199
 SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
 ```
 
-Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route. With two people (`--per-person`, below the flow's header), `scripts/people-flow.mjs` checks each gets their own (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
+Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route. With two people (`--per-person`, below the flow's header), `scripts/people-flow.mjs` checks each gets their own (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`). Ask "Check my Fernmail" to add a provider from the chat; `scripts/add-flow.mjs` checks it.
+
+**Adding a provider.** The demo workspace offers `gmail` and `google-calendar` from the [skill catalogue](https://github.com/delivstat/swarmkit-skills) under `connections: addable`. When a person names one the workspace doesn't have, the Mail Dot shows an "Add …?" card with its server address; only an administrator (the owner) can add it, which writes its server, skills and credential and grants it to the Mail Dot. The run then goes on to the sign-in card.
 
 ## Structure
 

@@ -1,0 +1,7 @@
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: addable-providers
+  name: Providers a person may add from the chat
+connections:
+  addable: [notion, linear]

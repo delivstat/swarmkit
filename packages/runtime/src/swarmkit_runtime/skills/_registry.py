@@ -453,6 +453,10 @@ class AddPlan:
     #: with that id is there and would be replaced).
     server_state: str
     notes: tuple[str, ...]
+    #: The `credentials` entry the bundle's server needs (its `credential:` block, with `id`), or
+    #: None. Written only when the workspace doesn't declare that credential: an operator's own
+    #: declaration (a registered client, a different identity) always wins.
+    credential_entry: dict[str, Any] | None = None
 
     @property
     def server_exists(self) -> bool:
@@ -545,6 +549,7 @@ def plan_add(workspace: Path, ref: str, *, catalogue: Catalogue | None = None) -
             server_entry=server,
             server_state=_server_state(server, existing_servers),
             notes=tuple(notes),
+            credential_entry=_credential_entry(bundle.raw, ws_doc),
         )
     if ref in cat.skills:
         skill = cat.skills[ref]
@@ -600,7 +605,26 @@ def _plan_bundle_from_raw(
         server_entry=server,
         server_state=_server_state(server, existing_servers),
         notes=tuple(notes),
+        credential_entry=_credential_entry(raw, _workspace_doc(skills_dir.parent)),
     )
+
+
+def _credential_entry(bundle_raw: dict[str, Any], ws_doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The bundle's `credential:` block as a `credentials` entry (with `id`), when the workspace
+    doesn't declare it yet. Its id is the block's `id`, else the server's `credentials_ref`."""
+    block = bundle_raw.get("credential")
+    if not isinstance(block, dict):
+        return None
+    server = bundle_raw.get("server") if isinstance(bundle_raw.get("server"), dict) else {}
+    cid = str(block.get("id") or (server or {}).get("credentials_ref") or "")
+    if not cid:
+        raise SkillRegistryError(
+            "the bundle's credential has no id and its server no credentials_ref"
+        )
+    declared = ws_doc.get("credentials") or {}
+    if isinstance(declared, dict) and cid in declared:
+        return None
+    return {"id": cid, **{k: v for k, v in block.items() if k != "id"}}
 
 
 def _server_state(server: dict[str, Any] | None, existing: dict[str, dict[str, Any]]) -> str:
@@ -645,6 +669,19 @@ def apply_add(workspace: Path, plan: AddPlan) -> dict[str, Any]:
     )
 
     written: list[str] = []
+    credential_written = False
+    if plan.credential_entry is not None:
+        # First, so the server entry that names it loads.
+        cred = dict(plan.credential_entry)
+        cid = str(cred.pop("id"))
+        try:
+            saved = WorkspaceConfigService(workspace).upsert("credentials", cid, cred)
+        except ConfigError as exc:
+            raise SkillRegistryError(f"credentials/{cid}: {exc}") from exc
+        if not saved.get("saved", True):
+            errors = "; ".join(str(e.get("message", e)) for e in saved.get("errors", []))
+            raise SkillRegistryError(f"credentials/{cid}: workspace would not load — {errors}")
+        credential_written = True
     for path, text in plan.skill_files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.read_text() == text:
@@ -665,7 +702,7 @@ def apply_add(workspace: Path, plan: AddPlan) -> dict[str, Any]:
             errors = "; ".join(str(e.get("message", e)) for e in result.get("errors", []))
             raise SkillRegistryError(f"mcp_servers/{sid}: workspace would not load — {errors}")
         server_written = True
-    return {"skill_files": written, "server": server_written}
+    return {"skill_files": written, "server": server_written, "credential": credential_written}
 
 
 # ---- import: SKILL.md → llm_prompt skill --------------------------------------------------------
@@ -827,3 +864,47 @@ def remove_skill(workspace: Path, skill_id: str) -> Path:
 
 def origin_host(ref: str) -> str:
     return urlparse(ref).netloc if _is_url(ref) else ref
+
+
+# ---- grant: a bundle the chat added, to the agent that asked (connect-in-chat.md §4) -------------
+
+
+def grant_server_yaml(text: str, agent_id: str, server_id: str) -> str | None:
+    """*text* (a topology's YAML) with `server:<server_id>` granted to agent *agent_id*, comments
+    and layout kept; None when it already holds it. An agent built from an archetype gets it in
+    `skills_additional`, so its archetype's skills still apply; any other in `skills`."""
+    import io  # noqa: PLC0415
+
+    from ruamel.yaml import YAML  # noqa: PLC0415
+
+    rt = YAML()
+    rt.preserve_quotes = True
+    rt.width = 4096  # never refold a long line a person wrote
+    rt.indent(mapping=2, sequence=4, offset=2)  # the house style, as the workspace config writes
+    doc = rt.load(text)
+    agents = (doc or {}).get("agents") or {}
+    stack = [agents.get("root")] if isinstance(agents, dict) else []
+    agent = None
+    while stack:
+        a = stack.pop()
+        if not isinstance(a, dict):
+            continue
+        if str(a.get("id")) == agent_id:
+            agent = a
+            break
+        stack.extend(a.get("children") or [])
+    if agent is None:
+        raise SkillRegistryError(f"the topology has no agent '{agent_id}'")
+    grant = f"server:{server_id}"
+    key = "skills_additional" if agent.get("archetype") else "skills"
+    held = [str(s) for s in (agent.get("skills") or [])] + [
+        str(s) for s in (agent.get("skills_additional") or [])
+    ]
+    if grant in held:
+        return None
+    if agent.get(key) is None:
+        agent[key] = []
+    agent[key].append(grant)
+    out = io.StringIO()
+    rt.dump(doc, out)
+    return out.getvalue()

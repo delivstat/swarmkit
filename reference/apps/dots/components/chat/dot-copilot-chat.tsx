@@ -3,12 +3,19 @@
 import type { BaseEvent } from "@ag-ui/client";
 import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
 import "@copilotkit/react-core/v2/styles.css";
-import { type ConnectRequest, type Interrupt, connectRequestOf } from "@/lib/connect";
+import {
+	type AddRequest,
+	type ConnectRequest,
+	type Interrupt,
+	addRequestOf,
+	connectRequestOf,
+} from "@/lib/connect";
 import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
 import { GuardedHttpAgent, type HeldMessage, type SecretGuard } from "@/lib/secret-guard";
 import { uploadToChat } from "@/lib/upload-to-chat";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type AddAnswer, AddCard } from "./add-card";
 import { type ConnectAnswer, ConnectCard, saveSecret } from "./connect-card";
 import {
 	type ApprovalAnswer,
@@ -83,6 +90,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	);
 	const [approvals, setApprovals] = useState<PanelApproval[]>([]);
 	const [connects, setConnects] = useState<ConnectRequest[]>([]);
+	const [adds, setAdds] = useState<AddRequest[]>([]);
 	const [notice, setNotice] = useState<string>();
 	const [hasMessages, setHasMessages] = useState(false);
 	const [held, setHeld] = useState<HeldMessage>();
@@ -112,6 +120,7 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 			setHeld(undefined);
 			setApprovals([]);
 			setConnects([]);
+			setAdds([]);
 			setNotice(undefined);
 			if (e.metadata?.jobId) sessionStorage.setItem(jobKey(dot.id), e.metadata.jobId);
 		}
@@ -120,7 +129,11 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 				const interrupts = e.outcome.interrupts ?? [];
 				const asked = interrupts.map((i) => connectRequestOf(i));
 				setConnects(asked.filter((c): c is ConnectRequest => c !== undefined));
-				setApprovals(interrupts.filter((i) => i.reason !== "connect").map(toApproval));
+				const toAdd = interrupts.map((i) => addRequestOf(i));
+				setAdds(toAdd.filter((a): a is AddRequest => a !== undefined));
+				setApprovals(
+					interrupts.filter((i) => i.reason !== "connect" && i.reason !== "add").map(toApproval),
+				);
 			} else {
 				sessionStorage.removeItem(jobKey(dot.id));
 			}
@@ -179,6 +192,16 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 			});
 		},
 		[agent, connects],
+	);
+
+	const addProvider = useCallback(
+		async (id: string, reply: AddAnswer): Promise<void> => {
+			if (!adds.some((a) => a.id === id)) return;
+			await agent.runAgent({
+				resume: [{ interruptId: id, status: "resolved", payload: reply }],
+			});
+		},
+		[agent, adds],
 	);
 
 	const storedCard = connects.find((c) => c.kind === "stored");
@@ -298,8 +321,11 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 							</div>
 						</div>
 					) : null}
-					{connects.length > 0 ? (
+					{connects.length > 0 || adds.length > 0 ? (
 						<div className="space-y-2 border-t border-border p-3">
+							{adds.map((a) => (
+								<AddCard key={a.id} request={a} onAnswer={(reply) => addProvider(a.id, reply)} />
+							))}
 							{connects.map((c) => (
 								<ConnectCard key={c.id} request={c} onAnswer={(reply) => connect(c.id, reply)} />
 							))}

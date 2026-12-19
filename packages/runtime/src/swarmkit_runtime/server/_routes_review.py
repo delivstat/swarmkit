@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from swarmkit_runtime.credentials._service import has_token
 from swarmkit_runtime.governance import AuditEvent
 from swarmkit_runtime.governance._approval import ApprovalPolicy, GateStatus, evaluate
-from swarmkit_runtime.mcp._approvals import is_connect_item
+from swarmkit_runtime.mcp._approvals import is_add_item, is_connect_item
 from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 from swarmkit_runtime.review._multiparty import collect_resolutions, membership_error
 from swarmkit_runtime.server._helpers import _asserted_actor, _get_runtime
@@ -84,6 +84,17 @@ def _check_connect_answer(request: Request, item: ReviewItem, action: ReviewActi
             status_code=422, detail="a connect request is answered connected or declined"
         )
     if action != "approve":
+        return
+    if is_add_item(item):
+        # Added, not "approved": the bundle's server is in the running workspace, checked.
+        added = str(item.output.get("adds_server") or "")
+        manager = getattr(getattr(request.app.state, "runtime", None), "_mcp_manager", None)
+        if not added or added not in getattr(manager, "_configs", {}):
+            label = item.output.get("label") or item.output.get("bundle")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{label} isn't added yet: add it first (POST /api/connect/add)",
+            )
         return
     credential = str(item.output.get("credential") or "")
     owner = str(item.output.get("owner") or "")

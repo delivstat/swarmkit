@@ -69,6 +69,12 @@ credentials:
     config:
       endpoint: ${OUTLOOK_MCP_URL:-http://ms365:3000/mcp}
 
+# Providers a person may add from the chat (connect-in-chat.md §4): skill-catalogue bundles that
+# carry the credential they need. The Mail Dot offers one only when the person names it and it isn't
+# declared above; an administrator approves adding it on a card, and it's granted to the Mail Dot.
+connections:
+  addable: [gmail, google-calendar]
+
 # Connecting an account from the chat (design/details/connect-in-chat.md): the provider sends the
 # sign-in back to dots, which passes it on with its own public address. serve believes that address
 # only from these peers: dots in `pnpm dev` (loopback), and dots in docker-compose.yml, which has a

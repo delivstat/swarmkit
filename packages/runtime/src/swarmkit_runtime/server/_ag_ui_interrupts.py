@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from swarmkit_runtime.mcp._approvals import is_connect_item
+from swarmkit_runtime.mcp._approvals import is_add_item, is_connect_item
 from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 
 from ._routes_review import _TOOL_PROVIDERS, ReviewAction
@@ -41,6 +41,13 @@ CONNECT_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["action"],
     "properties": {"action": {"enum": ["connected", "declined"]}},
+}
+
+#: An "add a provider" card (connect-in-chat.md §4): `added` once the bundle is in the workspace.
+ADD_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["action"],
+    "properties": {"action": {"enum": ["added", "declined"]}},
 }
 
 #: What a cancelled interrupt tells the agent: it's a rejection, with the reason it happened.
@@ -103,6 +110,8 @@ def _connect_interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
     declaration and the call, never from the model's words, so a card built from it can't be
     phrased by a prompt; no token or secret is in it."""
     out = item.output
+    if is_add_item(item):
+        return _add_interrupt(item, job_id)
     metadata: dict[str, Any] = {
         "jobId": job_id,
         "agentId": item.agent_id,
@@ -122,6 +131,28 @@ def _connect_interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
         "reason": "connect",
         "message": item.reason,
         "responseSchema": CONNECT_RESPONSE_SCHEMA,
+        "metadata": {k: v for k, v in metadata.items() if v is not None},
+    }
+
+
+def _add_interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
+    """An agent asks to add a provider. The bundle, its server's address and permission and its
+    skills come from the catalogue, never the model's words; the card shows the address in full."""
+    out = item.output
+    metadata: dict[str, Any] = {
+        "jobId": job_id,
+        "agentId": item.agent_id,
+        "bundle": out.get("bundle"),
+        "label": out.get("label") or out.get("bundle"),
+        "endpoint": out.get("endpoint") or None,
+        "permission": out.get("permission") or None,
+        "skills": out.get("skills") or [],
+    }
+    return {
+        "id": item.id,
+        "reason": "add",
+        "message": item.reason,
+        "responseSchema": ADD_RESPONSE_SCHEMA,
         "metadata": {k: v for k, v in metadata.items() if v is not None},
     }
 
@@ -206,12 +237,12 @@ def _connect_action(entry: ResumeEntry) -> tuple[ReviewAction, str]:
     if entry.status == "cancelled":
         return "reject", CANCELLED_COMMENT
     action = payload.get("action")
-    if action == "connected":
+    if action in ("connected", "added"):
         return "approve", ""
     if action == "declined":
         return "reject", "declined from the chat"
     raise ResumeRefused(
         422,
-        f"interrupt {entry.interruptId}: payload.action must be connected or declined, not "
+        f"interrupt {entry.interruptId}: payload.action must be connected, added or declined, not "
         f"{action!r}",
     )

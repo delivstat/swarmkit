@@ -25,7 +25,12 @@ export interface SwarmKitWorkspace {
      * Local command packs — the sibling of `mcp_servers` for capabilities that already exist as
      * binaries and would otherwise need a wrapper server written for them.
      */
-    command_packs?:       CommandPackElement[];
+    command_packs?: CommandPackElement[];
+    /**
+     * Which accounts a chat may add, beyond those `credentials` declares
+     * (design/details/connect-in-chat.md §4). Nothing is offered unless listed here.
+     */
+    connections?:         Connections;
     context_compression?: ContextCompression;
     credentials?:         { [key: string]: CredentialValue };
     /**
@@ -225,6 +230,19 @@ export interface RequireElement {
      * unparseable version is a load error, not a silent pass.
      */
     version?: string;
+}
+
+/**
+ * Which accounts a chat may add, beyond those `credentials` declares
+ * (design/details/connect-in-chat.md §4). Nothing is offered unless listed here.
+ */
+export interface Connections {
+    /**
+     * Skill-catalogue bundle ids a person may add from the chat. `connections-list` offers the
+     * ones not yet in the workspace, in the category asked for; adding one needs a person with
+     * `serve:admin` to approve it, and grants the bundle to the agent that asked.
+     */
+    addable?: string[];
 }
 
 /**

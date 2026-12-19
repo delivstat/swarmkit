@@ -227,6 +227,42 @@ An agent's prompt then decides: one connected, use it; none connected and one of
 chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
 (`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
 
+## Adding a provider from the chat
+
+A person may name a provider the workspace doesn't have yet. List the ones they may add, by
+[skill-catalogue](https://github.com/delivstat/swarmkit-skills) bundle id:
+
+```yaml
+connections:
+  addable: [gmail, google-calendar]
+```
+
+- **The bundle carries everything:** its MCP server, its skills, and a `credential:` block (the
+  same fields as a `credentials:` entry, plus an optional `id`, which defaults to the server's
+  `credentials_ref`). A bundle without a `credential:` block, or whose credential the workspace
+  already declares, isn't offered.
+- **`connections_list` lists them too**, as rows with `addable: true`, `bundle`, `label`,
+  `categories`, `endpoint` and `permission`; `connected` is always false. The category filter
+  applies.
+- **Asking is a tool call:** `connections_add(bundle)` (reference skill
+  `reference/skills/connections-add.yaml`). The runtime answers it, never the server: a bundle not
+  in `addable` is refused; otherwise the run parks on an **add card** (review item kind `add`, id
+  `connect-…`; AG-UI interrupt `reason: "add"`, answers `added` or `declined`). The card's
+  provider name, server address, permission tier and skills come from the catalogue, not from the
+  agent's arguments, so a prompt injected into a mail can't send a person's sign-in elsewhere.
+- **Adding is a person's act:** `POST /api/connect/add {review_id}` (admin). It writes the bundle's
+  credential, server and skills to the workspace, grants `server:<id>` to the agent that asked
+  (in its topology's `skills`, or `skills_additional` when it has an archetype), and reloads. Then
+  resume with `added`; serve refuses that answer (409) until the server really is there.
+- **The run carries on with the new skills:** a resume compiles the topology afresh, so the agent
+  is told "{label} was added. Its skills are yours now: …" and its next call can use them. That
+  call usually needs a sign-in, so the next card is the ordinary connect card.
+- **Declined:** the agent is told it wasn't added and not to ask again in this run. Nothing is
+  written.
+- **Any address the agent names isn't supported.** Only catalogue bundles can be added this way;
+  an arbitrary server would need a skill authored for it first (a later slice in
+  `design/details/connect-in-chat.md`).
+
 ## More than one person
 
 With `identity: per-user`, each person's runs use their own account: the credential resolves to the

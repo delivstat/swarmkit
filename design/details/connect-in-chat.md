@@ -240,7 +240,7 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    from the browser's thread id alone, so it now includes the person. serve doesn't scope runs to
    people yet (#1254).
 6. **Another provider (#1257):**
-   - **6a.** Pre-built providers from the catalogue: bundle credentials, `connections.addable`, `addable` in `connections-list`, `connections-add` parking on an add card, `POST /api/connect/add` granting the bundle to the agent, and dots' card.
+   - **6a (built, #1257).** Pre-built providers from the catalogue: bundle credentials, `connections.addable`, `addable` in `connections-list`, `connections-add` parking on an add card, `POST /api/connect/add` granting the bundle to the agent, and dots' card.
    - **6b.** The desktop fallback: `connections.fallback`, handing the task to an Operator topology as a child run in the same chat.
    - **6c.** `desktop_type_secret`, approved per use.
    - **Later:** any server address, with authored skills.

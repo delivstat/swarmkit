@@ -324,8 +324,17 @@ def _shown(arguments: Mapping[str, Any] | None) -> str:
 CONNECT_KIND = "connect"
 
 
+#: An "add a provider" item (connect-in-chat.md §4): answered by adding a catalogue bundle.
+ADD_KIND = "add"
+
+
 def is_connect_item(item: ReviewItem) -> bool:
-    return item.output.get("kind") == CONNECT_KIND
+    """A card answered by doing something (connecting, adding), not by approving the call."""
+    return item.output.get("kind") in (CONNECT_KIND, ADD_KIND)
+
+
+def is_add_item(item: ReviewItem) -> bool:
+    return item.output.get("kind") == ADD_KIND
 
 
 @dataclass(frozen=True)
@@ -344,6 +353,43 @@ class ConnectRequest:
     via: str = "oauth"
     #: For `stored`: where to find the secret (`config.hint`), from the workspace, not the model.
     hint: str = ""
+
+
+@dataclass(frozen=True)
+class AddRequest:
+    """An agent asks to add a provider the workspace offers but doesn't have yet (§4). Every field
+    but the call comes from the catalogue, so a card built from it can't be phrased by a prompt."""
+
+    call: ToolCallRequest
+    bundle: str
+    label: str = ""
+    #: The server the bundle adds: its id, address and permission tier, shown in full.
+    server_id: str = ""
+    endpoint: str = ""
+    permission: str = ""
+    skills: tuple[str, ...] = ()
+
+
+def add_answer_text(
+    item: ReviewItem | None, label: str, skills: tuple[str, ...] = ()
+) -> tuple[bool, str]:
+    """``(added, reason)`` for an add item, in fixed words."""
+    if item is None or item.status == "pending":
+        return False, (
+            f"Not added. No one approved adding {label} in time. Say so, and that the person can "
+            "ask again."
+        )
+    if item.status == "approved":
+        named = ", ".join(skills) if skills else "its skills"
+        return True, (
+            f"{label} was added. Its skills are yours now: {named}. Call the one you need next; "
+            "if it needs a sign-in, the chat asks the person."
+        )
+    who = item.resolved_by or "the person"
+    return False, (
+        f"Not added. {who} chose not to add {label}. Carry on without it, and don't ask to add it "
+        "again in this run."
+    )
 
 
 def connect_answer_text(item: ReviewItem | None, label: str) -> tuple[bool, str]:
@@ -381,7 +427,7 @@ async def ask_to_connect(
     resumed = _resumed_answer.get()
     if (
         resumed is not None
-        and is_connect_item(resumed)
+        and resumed.output.get("kind") == CONNECT_KIND
         and resumed.output.get("tool") == request.call.tool_name
     ):
         _resumed_answer.set(None)  # one call, once
@@ -403,6 +449,46 @@ async def ask_to_connect(
         return False, unavailable
     return await approvals.request_connect(
         request, governance, connected_now=connected_now, unavailable=unavailable
+    )
+
+
+async def ask_to_add(
+    approvals: ToolApprovals | None,
+    governance: GovernanceProvider | None,
+    request: AddRequest,
+    *,
+    added_now: Callable[[], bool],
+    unavailable: str,
+) -> tuple[bool, str]:
+    """An agent asks to add a provider: a person approves it on a card, then the run goes on with
+    the bundle's skills. Like :func:`ask_to_connect`, including the resumed answer and the
+    ``unavailable`` failure when there's no inbox to ask through."""
+    label = request.label or request.bundle
+    resumed = _resumed_answer.get()
+    if (
+        resumed is not None
+        and is_add_item(resumed)
+        and resumed.output.get("bundle") == request.bundle
+    ):
+        _resumed_answer.set(None)  # one call, once
+        added, reason = add_answer_text(resumed, label, request.skills)
+        await _audit(
+            governance,
+            "connections.add_resumed",
+            request.call.agent_id,
+            {
+                "bundle": request.bundle,
+                "review_id": resumed.id,
+                "added": added,
+                "resolved_by": resumed.resolved_by or "",
+            },
+        )
+        return added, reason
+    approvals = approvals or current_approvals()
+    if not isinstance(approvals, InboxToolApprovals):
+        return False, unavailable
+    return await approvals.request_add(
+        request, governance, added_now=added_now, unavailable=unavailable
     )
 
 
@@ -544,7 +630,101 @@ class InboxToolApprovals:
             "review_id": item.id,
             "run_id": run_id,
         }
-        await _audit(governance, "credential.connect_requested", call.agent_id, payload)
+
+        def answer(current: ReviewItem | None) -> tuple[bool, str]:
+            return connect_answer_text(current, label)
+
+        return await self._card(
+            item,
+            call,
+            governance,
+            payload,
+            event="credential.connect",
+            done_key="connected",
+            answer=answer,
+            done_now=connected_now,
+            done_by=request.owner,
+            done_comment="signed in",
+            unavailable=unavailable,
+        )
+
+    async def request_add(
+        self,
+        request: AddRequest,
+        governance: GovernanceProvider | None,
+        *,
+        added_now: Callable[[], bool],
+        unavailable: str,
+    ) -> tuple[bool, str]:
+        """Put an "add a provider" request in the inbox (connect-in-chat.md §4), as
+        :meth:`request_connect` does. ``kind: add``; a person answers it by adding the bundle."""
+        call = request.call
+        label = request.label or request.bundle
+        run_id = call.run_id or current_run_id() or ""
+        item = ReviewItem(
+            id=f"connect-{uuid.uuid4().hex[:12]}",
+            topology_id=current_topology() or "",
+            agent_id=call.agent_id,
+            skill_id=call.skill_id or f"{call.provider}:{call.server_id}/{call.tool_name}",
+            output={
+                "provider": call.provider,
+                "kind": ADD_KIND,
+                "server": call.server_id,
+                "tool": call.tool_name,
+                "arguments": _shown(call.arguments),
+                "run_id": run_id,
+                "bundle": request.bundle,
+                "label": label,
+                "endpoint": request.endpoint,
+                "permission": request.permission,
+                "skills": list(request.skills),
+                "adds_server": request.server_id,
+            },
+            verdict={},
+            reason=f"Agent '{call.agent_id}' asks to add {label} ({request.endpoint}).",
+            timestamp=datetime.now(tz=UTC),
+        )
+        payload: dict[str, object] = {
+            "bundle": request.bundle,
+            "endpoint": request.endpoint,
+            "review_id": item.id,
+            "run_id": run_id,
+        }
+
+        def answer(current: ReviewItem | None) -> tuple[bool, str]:
+            return add_answer_text(current, label, request.skills)
+
+        return await self._card(
+            item,
+            call,
+            governance,
+            payload,
+            event="connections.add",
+            done_key="added",
+            answer=answer,
+            done_now=added_now,
+            done_by="",
+            done_comment="added",
+            unavailable=unavailable,
+        )
+
+    async def _card(
+        self,
+        item: ReviewItem,
+        call: ToolCallRequest,
+        governance: GovernanceProvider | None,
+        payload: dict[str, object],
+        *,
+        event: str,
+        done_key: str,
+        answer: Callable[[ReviewItem | None], tuple[bool, str]],
+        done_now: Callable[[], bool],
+        done_by: str,
+        done_comment: str,
+        unavailable: str,
+    ) -> tuple[bool, str]:
+        """Submit a card item, wait inline, then park: what connecting and adding share."""
+        await _audit(governance, f"{event}_requested", call.agent_id, payload)
         self._queue.submit(item)
 
         wait, park = self._wait_and_park()
@@ -552,31 +732,32 @@ class InboxToolApprovals:
         while True:
             current = self._queue.get(item.id)
             if current is not None and current.status != "pending":
-                connected, reason = connect_answer_text(current, label)
+                done, reason = answer(current)
                 await _audit(
                     governance,
-                    "credential.connect_response",
+                    f"{event}_response",
                     call.agent_id,
-                    {**payload, "connected": connected, "resolved_by": current.resolved_by or ""},
+                    {**payload, done_key: done, "resolved_by": current.resolved_by or ""},
                 )
-                return connected, reason
-            if connected_now():
-                # Signed in elsewhere (the card's popup, the Connections page): that's the answer.
-                self._queue.resolve(item.id, "approved", "signed in")
+                return done, reason
+            if done_now():
+                # Done elsewhere (the card's popup, the Connections page): that's the answer.
+                self._queue.resolve(item.id, "approved", done_comment)
+                done, reason = answer(self._queue.get(item.id))
                 await _audit(
                     governance,
-                    "credential.connect_response",
+                    f"{event}_response",
                     call.agent_id,
-                    {**payload, "connected": True, "resolved_by": request.owner},
+                    {**payload, done_key: True, "resolved_by": done_by},
                 )
-                return True, f"{label} is now connected."
+                return True, reason
             if self._clock() - start >= wait:
                 break
             await self._sleep(self._poll)
         if park and _parking.get():
-            await _audit(governance, "credential.connect_parked", call.agent_id, payload)
+            await _audit(governance, f"{event}_parked", call.agent_id, payload)
             raise ApprovalPending(item.id, call)
-        _connected, reason = connect_answer_text(None, label)
+        _done, reason = answer(None)
         return False, f"{reason} ({unavailable})"
 
     async def _finish(

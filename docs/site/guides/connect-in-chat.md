@@ -119,6 +119,32 @@ interrupt has `metadata.kind: "stored"`, the `hint`, and no `endpoint`.
   as an `HttpAgent` subclass, because AG-UI's client refuses any new run while a card is open
   (#1248), before a middleware would see it.
 
+## A provider the workspace doesn't have
+
+Offer catalogue bundles with `connections: addable: [...]` and grant the agent the
+`connections-add` skill. When a person names one, the agent calls `connections_add(bundle)` and
+the run parks on an interrupt with `reason: "add"`:
+
+```json
+{"reason": "add", "id": "connect-38a9ed6cf5ad",
+ "metadata": {"bundle": "notion", "label": "Notion", "endpoint": "https://mcp.notion.com/mcp",
+              "permission": "readonly", "skills": ["notion-search"]}}
+```
+
+Show the address in full, and two buttons:
+
+1. **Add:** your server calls serve's `POST /api/connect/add {"review_id": "<id>"}` with an admin's
+   identity (dots answers a non-admin with "Only an administrator can add a provider"), then
+   resumes the run with `{"action": "added"}`. The same run usually goes straight on to an ordinary
+   connect card for the new account.
+2. **Not now:** resume with `{"action": "declined"}`.
+
+![The Mail Dot asking to add Fernmail, showing its server address](../img/dots/add-card.png)
+
+<video controls muted playsinline width="100%" src="../../img/dots/add-a-provider.mp4"></video>
+
+Fernmail, a made-up provider: declined once, then added, signed in to, and read, in one chat.
+
 ## More than one person
 
 When several people share your app, each "check my mail" should use that person's own account.
@@ -158,6 +184,7 @@ everyone's.
 
 - **Without a model or a real account:** `packages/runtime/demos/dots_connect_serve.py` serves dots' workspace with two fake providers in place of Gmail and Outlook and a scripted Mail Dot. `reference/apps/dots/scripts/connect-flow.mjs` checks it asks which account, declines once, signs in to Outlook, checks the same run reads the mail and that the next request doesn't ask again, and scans every response the browser received for the providers' tokens. Then Work mail: the app password pasted into the chat is held and saved from the notice; disconnected, it's connected again from the card's field; and the password was sent only to `PUT /api/connect/work-mail/secret`, twice, and never came back in any response.
 - **Two people:** `dots_connect_serve.py --per-person http://127.0.0.1:3500/api/auth/jwks` makes the mail accounts per-user and has serve verify dots' tokens; run dots with `DOTS_SERVE_AUTH=jwt DOTS_USERS="bob=<hash>"`. `scripts/people-flow.mjs` checks serve refuses an unsigned request, the owner connects Outlook, bob is still asked, declines Gmail by name and connects his own Outlook, each Connections page shows only that person's accounts, and the provider issued two different tokens.
+- **Adding a provider:** the same demo offers Fernmail, a made-up provider from a one-bundle demo catalogue. `scripts/add-flow.mjs` checks the add card shows its address, "Not now" adds nothing, "Add" grants it to the Mail Dot and the same run goes on to the sign-in card and reads the mail, and the next request shows no card.
 - **Untrusted forwarded headers:** a login from a peer not in `trusted_proxies` gets serve's own address as its redirect URI, whatever headers it sends.
 
 ## Limits
