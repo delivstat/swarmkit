@@ -29,7 +29,7 @@ from swarmkit_runtime.mcp._approvals import (
     ask_to_add,
     ask_to_connect,
 )
-from swarmkit_runtime.mcp._client import CONNECTIONS_ADD, MCPClientManager
+from swarmkit_runtime.mcp._client import CONNECTIONS_ADD, DESKTOP_TYPE_SECRET, MCPClientManager
 from swarmkit_runtime.mcp._governed import check_mcp_permission
 from swarmkit_runtime.model_providers import (
     CompletionRequest,
@@ -297,7 +297,9 @@ async def _execute_llm_prompt(
     return "\n".join(parts) or "(no response)"
 
 
-_LIFECYCLE = frozenset({"desktop_approval", "desktop_end_run", "desktop_rejected"})
+_LIFECYCLE = frozenset(
+    {"desktop_approval", "desktop_end_run", "desktop_rejected", "desktop_secret_allowed"}
+)
 
 
 def _is_desktop_call(mcp_manager: Any, server_id: str, tool_name: str) -> bool:
@@ -378,6 +380,16 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
         )
         if refused:
             return refused
+    secret_name = ""
+    if tool_name == DESKTOP_TYPE_SECRET and _is_desktop_call(mcp_manager, server_id, tool_name):
+        assert mcp_manager is not None
+        refused = await _ready_to_type_secret(
+            mcp_manager, governance, skill_id=skill.id, agent_id=agent_id,
+            server_id=server_id, arguments=arguments,
+        )  # fmt: skip
+        if refused:
+            return refused
+        secret_name = str(arguments.get("credential") or "")
     allowed, reason = await check_mcp_permission(
         mcp_manager,
         governance,
@@ -484,13 +496,18 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
     _timeout = int(_os.environ.get("SWARMKIT_MCP_TIMEOUT", "180"))
     _max_retries = int(_os.environ.get("SWARMKIT_MCP_RETRIES", "2"))
 
+    async def _call() -> Any:
+        assert mcp_manager is not None
+        if not secret_name:
+            return await mcp_manager.call_tool(server_id, tool_name, arguments)
+        # Resolved at the call, after the approval, for whoever is asking; never kept.
+        value = await mcp_manager.resolve_secret(secret_name)
+        return await mcp_manager.call_tool(server_id, tool_name, arguments, secret=value)
+
     tool_response = None
     for _attempt in range(_max_retries + 1):
         try:
-            tool_response = await _asyncio.wait_for(
-                mcp_manager.call_tool(server_id, tool_name, arguments),
-                timeout=_timeout,
-            )
+            tool_response = await _asyncio.wait_for(_call(), timeout=_timeout)
             break
         except TimeoutError:
             if _os.environ.get("SWARMKIT_VERBOSE"):
@@ -522,9 +539,7 @@ async def _execute_mcp_tool(  # noqa: PLR0911, PLR0912, PLR0915
             if refused:
                 return refused
             try:
-                tool_response = await _asyncio.wait_for(
-                    mcp_manager.call_tool(server_id, tool_name, arguments), timeout=_timeout
-                )
+                tool_response = await _asyncio.wait_for(_call(), timeout=_timeout)
             except NotConnected as still:
                 return f"[skill:{skill.id}] MCP call failed: {still}"
             except Exception as exc:
@@ -753,6 +768,36 @@ async def _ask_to_add_provider(
         unavailable="adding a provider needs a chat or the review inbox to approve it",
     )
     return reason if added else f"{refused}{reason}"
+
+
+async def _ready_to_type_secret(
+    mcp_manager: MCPClientManager,
+    governance: GovernanceProvider | None,
+    *,
+    skill_id: str,
+    agent_id: str,
+    server_id: str,
+    arguments: dict[str, Any],
+) -> str:
+    """Before ``desktop_type_secret`` is approved: the profile must allow the credential, and a
+    person is asked to enter it if it isn't stored yet (connect-in-chat.md §4, 6c). Returns the
+    refusal the agent sees, or "" to go on to the approval."""
+    credential = str(arguments.get("credential") or "")
+    desktop_id = str(arguments.get("desktop_id") or "")
+    refusal = await mcp_manager.desktop_secret_refusal(server_id, desktop_id, credential)
+    if refusal:
+        await record_desktop_action(
+            governance, agent_id=agent_id, skill_id=skill_id, server_id=server_id,
+            tool_name=DESKTOP_TYPE_SECRET, arguments=arguments, outcome="denied", reason=refusal,
+        )  # fmt: skip
+        return f"[skill:{skill_id}{DENIED_MARK}{refusal}"
+    missing = await mcp_manager.missing_secret(credential)
+    if isinstance(missing, NotConnected):
+        return await _connect_then_learn(
+            mcp_manager, governance, missing, skill_id=skill_id, agent_id=agent_id,
+            server_id=server_id, tool_name=DESKTOP_TYPE_SECRET, arguments=arguments,
+        )  # fmt: skip
+    return ""
 
 
 async def _connect_then_learn(

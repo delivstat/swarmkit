@@ -1,0 +1,29 @@
+#!/bin/sh
+. /www/cgi-bin/_page.sh
+if [ "$REQUEST_METHOD" = POST ]; then
+  body=$(head -c "${CONTENT_LENGTH:-0}")
+  user=$(echo "$body" | sed -n 's/.*user=\([^&]*\).*/\1/p')
+  pass=$(echo "$body" | sed -n 's/.*pass=\([^&]*\).*/\1/p')
+  if [ -n "$user" ] && [ "$pass" = "$(cat /data/password)" ]; then
+    echo "$user" >> /data/signins
+    page_head "Inbox"
+    cat <<HTML
+<main><h2>Inbox for $user: 2 unread</h2>
+<div class="mail"><b>Accounts team</b>: Invoice 4471 is overdue</div>
+<div class="mail"><b>Ravi</b>: Lunch on Friday?</div></main></body></html>
+HTML
+    exit 0
+  fi
+  echo "failed $user" >> /data/signins
+  failed=1
+fi
+page_head "Sign in"
+cat <<HTML
+<form class="signin" method="post" action="/cgi-bin/login">
+<h2>Sign in to Ledger Post</h2>
+<label class="l1" for="user">Username</label><input id="user" name="user" autocomplete="off">
+<label class="l2" for="pass">Password</label><input id="pass" name="pass" type="password">
+<button type="submit">Sign in</button>
+HTML
+[ -n "$failed" ] && echo '<p class="err">Wrong username or password.</p>'
+echo "</form></body></html>"

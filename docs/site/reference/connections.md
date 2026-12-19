@@ -263,6 +263,29 @@ connections:
   an arbitrary server would need a skill authored for it first (a later slice in
   `design/details/connect-in-chat.md`).
 
+## A site with no connection: a desktop
+
+Some providers have no MCP server and no catalogue bundle, only a web page. Name a
+[desktop profile](desktops.md) as the fallback:
+
+```yaml
+connections:
+  desktop: webmail
+```
+
+- **`connections_list` ends with a fallback row**, whatever the category:
+  `{fallback: "desktop", profile: "webmail", label: "a disposable desktop", connected: true}`. An
+  agent that finds nothing else that fits uses it: it creates a `webmail` desktop and works the
+  site's pages itself, in the same run, so the chat shows the desktop beside the conversation.
+- **The agent needs the desktop skills** (`desktop-create`, `desktop-click`, `desktop-type`,
+  `desktop-key`, `desktop-screenshot`, and `desktop-type-secret` for a sign-in). Without them the
+  row is a dead end, so grant them with the fallback.
+- **A sign-in uses `desktop_type_secret`:** the profile lists the credential in `secrets:`; the
+  chat asks for it once if it isn't stored, then a person approves typing it. See
+  [Typing a password](desktops.md#typing-a-password).
+- **It's slower and less reliable than a connector.** A page that changes breaks it, and every step
+  costs a screenshot. Prefer a bundle (`addable`) when one exists.
+
 ## More than one person
 
 With `identity: per-user`, each person's runs use their own account: the credential resolves to the

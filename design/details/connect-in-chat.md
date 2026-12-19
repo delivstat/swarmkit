@@ -107,9 +107,18 @@ The workspace's credential entries gain two optional fields for this: `label` (w
 - **A person approves it on the card.** dots calls `POST /api/connect/add` with the item id, which needs `serve:admin` (adding a server is reserved for people, invariant 6). serve, through the same services as `swarmkit skill add`: writes the bundle (skills, server, credential), grants `server:<id>` to the agent that asked in its topology, reloads the workspace and resolves the item. A non-admin's card says only an administrator can add it. **Not now** declines, as for a sign-in.
 - **The same run carries on.** A resume compiles the topology afresh, so the agent now holds the new skills; the parked call returns "added X; its tools are …", the agent calls one, and the sign-in card (§1–2) appears.
 
-**6b. A desktop when there's no direct way (slice 6b).** When nothing declared or addable fits, and the workspace names a desktop fallback (`connections.fallback: <topology>`, an Operator-style topology), `connections-list` says so and the Dot may hand the task to it as an `agent` skill: a child run on a disposable desktop, shown in the same chat's desktop panel with its approvals. Without a way to sign in on the desktop this only reaches sites that need no login, so:
+**6b. A desktop when there's no direct way (slice 6b).** Revised while building it: the Dot works the desktop itself, in the same run, rather than handing the task to an Operator topology as a child run. A child job has its own id, so its desktop screenshots and approval cards would not reach the parent's chat without new plumbing, while a run that uses a desktop already gets the chat's desktop panel and its approval cards (`dots-operator.md`).
 
-**6c. Signing in on the desktop (slice 6c).** A `desktop_type_secret(credential)` action: the desktop server types a `stored` credential's value into the focused field. The model never sees it, every use waits for a person's approval showing the page it will be typed into, and the audit log records the credential's name, not its value. This was deferred in `disposable-desktops.md`, because it lets a model put a secret wherever it can click; the approval with the page shown is the guard.
+- **The workspace names a fallback profile:** `connections: desktop: <profile id>`, one of its `desktops.profiles`. The Dot's topology grants the desktop skills it may use.
+- **`connections_list` says so:** a last row `{fallback: "desktop", profile, label, description}`, whatever the category. Absent when the setting is unset or names no declared profile.
+- **The Dot decides:** when nothing declared or addable fits what the person named, it says it will use a desktop and calls `desktop_create(profile)`. The rest is an ordinary desktop run: every action is audited, and the profile's `approve:` list decides what waits for a person.
+
+**6c. Signing in on the desktop (slice 6c).** `desktop_type_secret(desktop_id, credential)` types a credential's value into the focused field.
+
+- **Only credentials the profile lists:** `secrets: [ids]` on the desktop profile. Any other is refused, so a model can't type the GitHub token into a page because a mail told it to.
+- **The model never sees the value.** The runtime answers the call: it resolves the credential through `CredentialService` for whoever is asking, and passes the value to the desktop server, which types it. What the model gets back is "Typed N characters" and a screenshot; the audit log records the credential's name, never the value.
+- **Not stored yet:** the run parks on the ordinary connect card for that credential (a password field for `source: stored`, §5), then carries on.
+- **Every use waits for a person,** whatever the profile's `approve:` list says. The approval card names the credential, and the chat's desktop panel shows the page it will be typed into.
 
 **Later, as a note: any server address.** The card takes an address the person gives; after sign-in, the Author Dot drafts skills from the server's tool list and a person approves them (`swarmkit skill` authoring). Covers anything, but each server's skills are authored per workspace, so it waits for a need the catalogue doesn't meet.
 
@@ -241,8 +250,9 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    people yet (#1254).
 6. **Another provider (#1257):**
    - **6a (built, #1257).** Pre-built providers from the catalogue: bundle credentials, `connections.addable`, `addable` in `connections-list`, `connections-add` parking on an add card, `POST /api/connect/add` granting the bundle to the agent, and dots' card.
-   - **6b.** The desktop fallback: `connections.fallback`, handing the task to an Operator topology as a child run in the same chat.
-   - **6c.** `desktop_type_secret`, approved per use.
+   - **6b (built, #1257).** The desktop fallback: `connections.desktop` names a profile, `connections_list` lists it, and the Dot works the desktop itself in the same run.
+   - **6c (built, #1257).** `desktop_type_secret`: only credentials the profile lists in `secrets:`, the value resolved by the runtime and never shown to the model, a connect card when it isn't stored yet, and a person's approval every time.
+   - Building 6c found #1264: a resumed call that parks again (connected, then needing approval) failed the run; fixed separately.
    - **Later:** any server address, with authored skills.
 
 ## Decisions on the open questions

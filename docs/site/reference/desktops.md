@@ -93,6 +93,7 @@ bundle with every one.
 | `limits.ttl_seconds` | integer | `1800` | The desktop's time limit, 60–86400. The container enforces it itself. |
 | `limits.hold_seconds` | integer | `7200` | While a call waits for a person, the time limit pauses, but never past this many seconds from creation. |
 | `approve` | list of `create`, `click`, `type`, `key`, `scroll`, `destroy` | `[]`, or `[create]` when `network` isn't `deny` | Actions on this profile's desktops that wait for a person's approval. An explicit list, even empty, replaces the default. |
+| `secrets` | list of credential ids | `[]` | Credentials `desktop_type_secret` may type on this profile's desktops (a password for a site's sign-in page). Each must be declared under the workspace's `credentials:`. See [Typing a password](#typing-a-password). |
 | `on_reject` | `keep` \| `destroy` \| `stop` | `keep` | What a rejected or unanswered call does: keep the desktop, destroy it, or stop the whole run. |
 | `network` | `deny` \| `allowlist` \| `host` | `deny` | No network; only the hosts in `allow` (through a filtering proxy); or the host's own network, VPN included. |
 | `allow` | list of hostnames | `[]` | Required with `allowlist`; an error with `host`. |
@@ -107,6 +108,8 @@ bundle with every one.
 - `network: host` with `allow`.
 - `network: host` with `stack`, `stacks` or `agent_stacks`.
 - A `files`, `stack` or `stacks` path outside the workspace, or one that doesn't exist.
+- A `secrets` entry the workspace doesn't declare under `credentials:`.
+- A `connections.desktop` that isn't one of the profiles.
 
 ## Networks
 
@@ -134,6 +137,8 @@ All take and return JSON-friendly values. Every input tool returns a fresh scree
 | `desktop_type` | write | `desktop_id`, `text` | What it typed, and a screenshot. Text is typed, never run. |
 | `desktop_key` | write | `desktop_id`, `keys`: `Return`, `Tab`, `ctrl+s`, `alt+F4`; several separated by spaces | A screenshot |
 | `desktop_scroll` | write | `desktop_id`, `dy` (positive scrolls down), `dx`, optional `x`, `y` | A screenshot |
+| `desktop_type_secret` | write, always approved by a person | `desktop_id`, `credential` | `Typed <credential> (N characters).` and a screenshot. The value is never an argument or a result. |
+| `desktop_secret_allowed` | read | `desktop_id`, `credential` | Empty if the profile may type it, else why not. The runtime calls it; agents needn't. |
 | `desktop_destroy` | write | `desktop_id` | `Destroyed <id>.` |
 | `desktop_stack_propose` | write | `profile`, `name`, `compose` (text), `files` (`{relative path: text}`) | `{ref, sha256, findings}`, or an error listing every reason |
 | `desktop_stack_show` | read | `ref` | The stack in full: hash, findings, every file |
@@ -259,6 +264,43 @@ The stack must still be listed in the profile's `stack` or `stacks`.
 | the run parks waiting for a person | its desktops are kept, with the time limit paused up to `hold_seconds` |
 | the desktop server exits | its desktops are removed, except those a person is deciding about |
 
+## Typing a password
+
+Some sites have no API and no connector: only a sign-in page. A desktop can sign in to one without
+the model ever seeing the password.
+
+```yaml
+credentials:
+  ledger-post:
+    source: stored          # a person enters it once, from the chat's card
+    label: Ledger Post
+    config: {hint: The password you sign in to Ledger Post with.}
+desktops:
+  profiles:
+    - id: webmail
+      description: Firefox on Ledger Post.
+      image: {packages: [firefox-esr]}
+      start: [[firefox-esr, --kiosk, "http://ledger-post:8080/login"]]
+      stack: {compose: stacks/ledger-post/compose.yaml}
+      secrets: [ledger-post]
+```
+
+The agent clicks the password field, then calls `desktop_type_secret(desktop_id, credential:
+ledger-post)`:
+
+1. **The runtime checks the profile allows it** (`desktop_secret_allowed`). A credential the
+   profile doesn't list is refused before anyone is asked.
+2. **If nobody has stored it yet,** the run asks for it: the chat shows a card with a password
+   field, the same card as for any `stored` credential ([Connections](connections.md#a-key-or-app-password-instead-of-a-sign-in)).
+3. **A person approves typing it,** every time, whatever `approve:` says. The card shows the
+   desktop's screen, so they see where it will go.
+4. **The runtime reads the value at call time** and passes it to the desktop server in the MCP
+   request's `_meta` (`swarmkit/secret`), never as an argument. The server types it.
+
+The model, the chat, the audit log and the trace see only the credential's name and
+`Typed ledger-post (12 characters).` The screenshot after typing shows the field as the site
+masks it.
+
 ## Audit events
 
 | Event | Carries |
@@ -266,6 +308,7 @@ The stack must still be listed in the profile's `stack` or `stacks`.
 | `desktop.<action>` (`desktop.create`, `desktop.click`, …) | desktop id, inputs, outcome, screenshots by reference |
 | `desktop.create` with a stack | also the stack's file, sha256 and summary |
 | `desktop.stack_propose` | the reference, sha256 and findings |
+| `desktop.type_secret` | the desktop and the credential's name, never its value |
 | `desktop.rejected`, `desktop.run_ended` | what a rejection or the run's end did |
 
 ## Errors and what to do
@@ -288,6 +331,7 @@ Errors are returned to the agent as `ERROR: …` text, word for word as below.
 | `stack agent:… was proposed for profile 'a', not 'b'` | a reference used with another profile | create it with the profile it was proposed for |
 | `no proposed stack agent:…; propose it with desktop_stack_propose` | an unknown reference | propose first, use the returned `ref` |
 | `file '…': use a relative path inside the stack, without ..` | a bad path in `files` | use paths like `app/index.html` |
+| `profile 'x' doesn't allow typing 'y'` | `desktop_type_secret` with a credential the profile's `secrets` doesn't list | add it to the profile's `secrets`, or use another profile |
 | `could not start a <profile> desktop: …` | Docker failed (image pull, compose up) | read the rest of the message; nothing was left behind |
 
 ## See also

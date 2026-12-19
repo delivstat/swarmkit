@@ -364,6 +364,43 @@ class MCPClientManager:
         await self.learn_tools(server_id)
         return None
 
+    async def missing_secret(self, credential: str) -> Exception | None:
+        """The ``NotConnected`` a credential to be typed on a desktop raises now, or None
+        (connect-in-chat.md §4, 6c). Any other failure surfaces when it's resolved for the call."""
+        from swarmkit_runtime.credentials import NotConnected  # noqa: PLC0415
+
+        if self._credential_service is None:
+            return None
+        try:
+            await self._credential_service.resolve(credential)
+        except NotConnected as exc:
+            return exc
+        except Exception:
+            return None
+        return None
+
+    async def resolve_secret(self, credential: str) -> str:
+        """A credential's value for whoever is asking, to be typed on a desktop. Only the runtime
+        sees it: it goes to the desktop server in `_meta`, never to the model or the audit log."""
+        if self._credential_service is None:
+            raise LookupError("this workspace has no credentials to type")
+        value: str = await self._credential_service.resolve(credential)
+        return value
+
+    async def desktop_secret_refusal(self, server_id: str, desktop_id: str, credential: str) -> str:
+        """Why this desktop's profile won't type this credential, or "" when it will. Asked before
+        anyone is asked to enter a secret the call could never use."""
+        if self._credential_service is not None:
+            try:
+                self._credential_service.entry(credential)
+            except Exception:
+                return f"this workspace declares no credential {credential!r}"
+        response = await self.call_tool(
+            server_id, DESKTOP_SECRET_ALLOWED, {"desktop_id": desktop_id, "credential": credential}
+        )
+        content = getattr(response.data, "content", None) or []
+        return "".join(str(getattr(block, "text", "") or "") for block in content).strip()
+
     async def learn_tools(self, server_id: str) -> None:
         """List a server's tools if they aren't known yet; a failure is left to the call."""
         if server_id in self._tool_schemas or server_id not in self._configs:
@@ -783,6 +820,7 @@ class MCPClientManager:
         arguments: dict[str, Any] | None = None,
         *,
         run_meta: str | None = None,
+        secret: str | None = None,
     ) -> ToolResponse:
         """Call a tool on the named MCP server.
 
@@ -801,6 +839,8 @@ class MCPClientManager:
         meta: dict[str, Any] | None = None
         if run_id and self.is_desktop_server(server_id):
             meta = {DESKTOP_RUN_META: run_id}
+            if secret:
+                meta[DESKTOP_SECRET_META] = secret
         elif self.is_connections_server(server_id):
             # Whose connections to list (connect-in-chat.md §3): only to `swarmkit
             # connections-server`, never to a server that merely names a tool the same.
@@ -1130,6 +1170,10 @@ DESKTOP_APPROVAL = "desktop_approval"
 #: An agent-written stack's reference (desktops/_agent_stacks.py); its create always waits.
 AGENT_STACK_PREFIX = "agent:"
 DESKTOP_RUN_META = "swarmkit/run_id"
+#: `desktop_type_secret`'s value, in `_meta`: never an argument (connect-in-chat.md §4, 6c).
+DESKTOP_SECRET_META = "swarmkit/secret"
+DESKTOP_TYPE_SECRET = "desktop_type_secret"
+DESKTOP_SECRET_ALLOWED = "desktop_secret_allowed"
 #: The connections server's listing and the ``_meta`` key carrying the caller
 #: (``swarmkit_runtime.credentials._connections_server``; connect-in-chat.md §3).
 CONNECTIONS_LIST = "connections_list"

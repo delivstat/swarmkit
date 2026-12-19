@@ -1717,6 +1717,10 @@ class DesktopProfile(BaseModel):
         None,
         description="Actions on desktops of this profile that wait for a person's approval, like `permission: strict` for those tools only: `create` for desktop_create with this profile, the rest for calls to a desktop of it. Raises a call to strict; never lowers the server's own tier. Unset, a profile whose network isn't `deny` defaults to [create]; set it (even to []) to choose. See design/details/resumable-approvals.md §6.",
     )
+    secrets: list[Identifier] | None = Field(
+        None,
+        description="Credentials (ids in `credentials`) `desktop_type_secret` may type on desktops of this profile, for signing in to a site (design/details/connect-in-chat.md §4, 6c). The runtime resolves the value for whoever is asking and the model never sees it; every use waits for a person's approval. Any credential not listed is refused.",
+    )
     on_reject: OnReject | None = Field(
         "keep",
         description="What happens to a desktop when a person rejects one of its calls, or nobody answers in time. `keep`: it stays and the agent can try something else. `destroy`: it is destroyed and the agent is told. `stop`: the whole run stops and its desktops are destroyed. A change request always keeps it, for the retry. See design/details/resumable-approvals.md §3.",
@@ -1770,6 +1774,11 @@ class Connections(BaseModel):
     addable: list[Identifier] | None = Field(
         None,
         description="Skill-catalogue bundle ids a person may add from the chat. `connections-list` offers the ones not yet in the workspace, in the category asked for; adding one needs a person with `serve:admin` to approve it, and grants the bundle to the agent that asked.",
+    )
+    desktop: str | None = Field(
+        None,
+        description="A desktop profile (one of `desktops.profiles`) the chat may fall back to when no connection fits what the person asked for (design/details/connect-in-chat.md §4, 6b). `connections-list` lists it last; the agent works the desktop itself, through the desktop skills its topology grants.",
+        pattern="^[a-z][a-z0-9-]*$",
     )
 
 
