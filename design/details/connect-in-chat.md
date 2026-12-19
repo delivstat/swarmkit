@@ -96,10 +96,24 @@ The workspace's credential entries gain two optional fields for this: `label` (w
 ### 4. Another provider, approved in the chat
 
 "Another provider" isn't something an agent can add. If the person names one the workspace doesn't declare, the Dot says so and offers to add it. It doesn't add it itself.
-- **The card:** dots shows an **Add a connection** card with the server address the person gives (or one from a short list dots knows). Adding goes through `PUT /api/workspace/config/mcp_servers/{id}` with the person's session: the same route the Connections page uses, under the same reserved scope.
-- **Once added,** it's an ordinary declared provider, and the flow in §1–2 runs.
 
-The address is shown in full on the card, so the person can see where their login will go.
+**Revised for slice 6 (#1257).** Writing `mcp_servers/{id}` alone isn't enough: agents call tools only through skills, a skill names one tool on one server, and a Dot's topology lists the skills it may use. So a provider the Dot can add is a whole **catalogue bundle**, and adding it grants it to the agent that asked.
+
+**6a. Pre-built providers (built in slice 6).**
+- **A provider is a catalogue bundle** (`swarmkit-skills`): its server, its skills and, new, the `credential` it needs (`source`, `label`, `category`, `identity`, `config.endpoint`). `apply_add` writes that credential too, if the workspace doesn't declare it.
+- **The workspace says which bundles may be offered:** `connections.addable: [notion, linear, …]`. Nothing is offered unless listed, so a prompt-injected agent can't name an arbitrary server: the list and the catalogue's entries are the only sources of an address.
+- **The Dot learns what it could add:** `connections-list` returns, beside the declared accounts, `addable` entries for the category it asked about: listed bundles not yet in the workspace, with their label, server address and skills.
+- **The Dot asks to add one** with the `connections-add` skill (input: the bundle id). The runtime never sends that call to a server: it parks the run on an **add a provider** item (`reason: "add"` in the AG-UI interrupt), like a sign-in. The card shows the provider's name, the server address in full, its permission (`readonly` or not) and the skills it brings.
+- **A person approves it on the card.** dots calls `POST /api/connect/add` with the item id, which needs `serve:admin` (adding a server is reserved for people, invariant 6). serve, through the same services as `swarmkit skill add`: writes the bundle (skills, server, credential), grants `server:<id>` to the agent that asked in its topology, reloads the workspace and resolves the item. A non-admin's card says only an administrator can add it. **Not now** declines, as for a sign-in.
+- **The same run carries on.** A resume compiles the topology afresh, so the agent now holds the new skills; the parked call returns "added X; its tools are …", the agent calls one, and the sign-in card (§1–2) appears.
+
+**6b. A desktop when there's no direct way (slice 6b).** When nothing declared or addable fits, and the workspace names a desktop fallback (`connections.fallback: <topology>`, an Operator-style topology), `connections-list` says so and the Dot may hand the task to it as an `agent` skill: a child run on a disposable desktop, shown in the same chat's desktop panel with its approvals. Without a way to sign in on the desktop this only reaches sites that need no login, so:
+
+**6c. Signing in on the desktop (slice 6c).** A `desktop_type_secret(credential)` action: the desktop server types a `stored` credential's value into the focused field. The model never sees it, every use waits for a person's approval showing the page it will be typed into, and the audit log records the credential's name, not its value. This was deferred in `disposable-desktops.md`, because it lets a model put a secret wherever it can click; the approval with the page shown is the guard.
+
+**Later, as a note: any server address.** The card takes an address the person gives; after sign-in, the Author Dot drafts skills from the server's tool list and a person approves them (`swarmkit skill` authoring). Covers anything, but each server's skills are authored per workspace, so it waits for a need the catalogue doesn't meet.
+
+The address is shown in full on every card, so the person can see where their login will go.
 
 ### 5. A secret that isn't OAuth
 
@@ -225,7 +239,11 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    pages called dots' API without the session, so it was always empty; a chat's files base came
    from the browser's thread id alone, so it now includes the person. serve doesn't scope runs to
    people yet (#1254).
-6. **Another provider:** the add-a-connection card.
+6. **Another provider (#1257):**
+   - **6a.** Pre-built providers from the catalogue: bundle credentials, `connections.addable`, `addable` in `connections-list`, `connections-add` parking on an add card, `POST /api/connect/add` granting the bundle to the agent, and dots' card.
+   - **6b.** The desktop fallback: `connections.fallback`, handing the task to an Operator topology as a child run in the same chat.
+   - **6c.** `desktop_type_secret`, approved per use.
+   - **Later:** any server address, with authored skills.
 
 ## Decisions on the open questions
 
