@@ -15,6 +15,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from swarmkit_runtime._principal import principal_scope
 from swarmkit_runtime.mcp._client import MCPClientManager
 
@@ -104,3 +105,33 @@ def test_no_principal_still_keys_distinctly_from_a_named_caller() -> None:
         alice = manager._session_key("calendar")
 
     assert anonymous != alice
+
+
+@pytest.mark.asyncio
+async def test_startup_keeps_a_per_user_server_for_its_callers() -> None:
+    """At startup nobody is calling, so a per-user server can't connect. It must stay configured
+    (it connects at each caller's call) rather than be dropped, which made every per-user
+    account fail with "not configured" (#1251)."""
+    manager = _manager({"google-calendar"})
+    configs: dict[str, Any] = {
+        sid: SimpleNamespace(server_id=sid, credentials_ref=ref, run_context=None)
+        for sid, ref in (("calendar", "google-calendar"), ("github", "github"), ("local", ""))
+    }
+    manager._configs = configs
+    connected: list[str] = []
+
+    async def get_session(server_id: str) -> object:
+        if server_id == "calendar":
+            raise AssertionError("a per-user server was connected with no caller")
+        connected.append(server_id)
+        return object()
+
+    async def cache(_server_id: str) -> None:
+        return None
+
+    manager.get_session = get_session  # type: ignore[method-assign, assignment]
+    manager._cache_tool_schemas = cache  # type: ignore[method-assign, assignment]
+    await manager._start_servers({"calendar", "github", "local"})
+
+    assert "calendar" in manager._configs, "the per-user server was dropped"
+    assert connected == ["github", "local"]

@@ -292,6 +292,14 @@ class MCPClientManager:
                         "run-scoped MCP server %r failed to connect: %s", server_id, exc
                     )
                 continue
+            if self._is_per_user(server_id):
+                # Its session is one person's (`_session_key`), and at startup nobody is calling.
+                # It stays configured and connects at a call, as that caller; a caller with no
+                # token of their own is asked to connect (connect-in-chat.md §6).
+                _logger.info(
+                    "MCP server %r is per person: it connects at each caller's call", server_id
+                )
+                continue
             try:
                 await self.get_session(server_id)
                 await self._cache_tool_schemas(server_id)
@@ -359,6 +367,17 @@ class MCPClientManager:
         with contextlib.suppress(Exception):
             await self._cache_tool_schemas(server_id)
 
+    def _is_per_user(self, server_id: str) -> bool:
+        """Whether this server's credential resolves to the caller rather than one owner."""
+        config = self._configs.get(server_id)
+        ref = getattr(config, "credentials_ref", "") if config is not None else ""
+        if not ref or self._credential_service is None:
+            return False
+        try:
+            return bool(self._credential_service.is_per_user(ref))
+        except Exception:  # a service that cannot answer is treated as shared: see is_per_user
+            return False
+
     def _session_key(self, server_id: str) -> str:
         """The cache key a session for this server may be stored under.
 
@@ -380,14 +399,7 @@ class MCPClientManager:
         if config is not None and scoped:
             endpoint = resolve_endpoint(server_id, config.endpoint, scoped)
             base = f"{server_id}{_KEY_SEP}ctx:{endpoint}"
-        ref = getattr(config, "credentials_ref", "") if config is not None else ""
-        if not ref or self._credential_service is None:
-            return base
-        try:
-            per_user = bool(self._credential_service.is_per_user(ref))
-        except Exception:  # a service that cannot answer is treated as shared: see is_per_user
-            per_user = False
-        if not per_user:
+        if not self._is_per_user(server_id):
             return base
         # NUL cannot appear in a server id (the schema's identifier pattern) or in an identity
         # string that survived auth, so it cannot be forged into a collision between two owners.
