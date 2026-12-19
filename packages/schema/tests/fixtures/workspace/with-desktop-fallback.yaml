@@ -1,0 +1,21 @@
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: desktop-fallback
+  name: A desktop when no connection fits, signing in with a stored password
+credentials:
+  ledger-post:
+    source: stored
+    identity: per-user
+    label: Ledger Post
+    category: mail
+    config:
+      hint: The password you sign in to Ledger Post with.
+connections:
+  desktop: webmail
+desktops:
+  profiles:
+    - id: webmail
+      description: Firefox on a webmail site.
+      image: {packages: [firefox-esr]}
+      secrets: [ledger-post]

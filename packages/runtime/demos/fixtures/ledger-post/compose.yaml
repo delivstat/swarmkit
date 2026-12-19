@@ -1,0 +1,18 @@
+# Ledger Post: a stand-in webmail site with a sign-in page and no API, for the desktop fallback demo
+# (connect-in-chat.md §4, slices 6b and 6c). The desktop's Firefox opens it full screen.
+services:
+  desktop:
+    depends_on: [ledger-post]
+  ledger-post:
+    image: busybox:1.36
+    environment: {LEDGER_POST_PASSWORD: lp-Demo-4417}
+    command:
+      - sh
+      - -c
+      - >-
+        cp -r /app /www && chmod +x /www/cgi-bin/* && mkdir -p /data &&
+        printf %s "$$LEDGER_POST_PASSWORD" > /data/password &&
+        exec httpd -f -p 8080 -h /www
+    # /data keeps the password it accepts and the sign-ins it saw; the demo mounts it on the host
+    # so a test can read them after the run has removed the stack.
+    volumes: ["./app:/app:ro", "./data:/data"]

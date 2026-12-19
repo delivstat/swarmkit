@@ -145,6 +145,28 @@ Show the address in full, and two buttons:
 
 Fernmail, a made-up provider: declined once, then added, signed in to, and read, in one chat.
 
+## A site with no connection at all
+
+Some sites have only a sign-in page: no API, no MCP server. Set `connections.desktop` to a
+[desktop profile](../reference/desktops.md) and grant the agent the desktop skills. When nothing in
+`connections_list` fits, the agent opens that desktop and works the site itself, and the chat
+shows the desktop beside the conversation.
+
+To sign in, the profile lists the password's credential under `secrets:` and the agent calls
+`desktop_type_secret`. The chat asks for the password once (the same card as for an app password),
+then asks a person to approve typing it, with the page it goes into on screen. The model never sees
+the value: the runtime hands it to the desktop server at call time.
+
+![The Mail Dot asking for approval to type the Ledger Post password into the sign-in page](../img/dots/desktop-fallback-card.png)
+
+<video controls muted playsinline width="100%" src="../../img/dots/desktop-fallback.mp4"></video>
+
+Ledger Post, a stand-in webmail site with only a sign-in page: the desktop opens, the chat asks
+for the password, then for approval to type it, and the Mail Dot reads the inbox. The agent's
+moves are scripted; the desktop, the site and the cards are real. See
+[Typing a password](../reference/desktops.md#typing-a-password) and
+[A site with no connection](../reference/connections.md#a-site-with-no-connection-a-desktop).
+
 ## More than one person
 
 When several people share your app, each "check my mail" should use that person's own account.

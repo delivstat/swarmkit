@@ -394,6 +394,8 @@ class DesktopManager:
         """
         if tool == "desktop_create" and agent_stacks.is_agent_ref(stack):
             return True
+        if tool == "desktop_type_secret":  # typing a credential always waits (connect-in-chat 6c)
+            return True
         action = tool.removeprefix("desktop_")
         if tool == "desktop_create":
             profile = self.config.profiles.get(profile_id)

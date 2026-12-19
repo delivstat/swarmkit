@@ -243,6 +243,13 @@ export interface Connections {
      * `serve:admin` to approve it, and grants the bundle to the agent that asked.
      */
     addable?: string[];
+    /**
+     * A desktop profile (one of `desktops.profiles`) the chat may fall back to when no
+     * connection fits what the person asked for (design/details/connect-in-chat.md §4, 6b).
+     * `connections-list` lists it last; the agent works the desktop itself, through the desktop
+     * skills its topology grants.
+     */
+    desktop?: string;
 }
 
 /**
@@ -433,6 +440,13 @@ export interface Profile {
      */
     on_reject?: OnReject;
     screen?:    Screen;
+    /**
+     * Credentials (ids in `credentials`) `desktop_type_secret` may type on desktops of this
+     * profile, for signing in to a site (design/details/connect-in-chat.md §4, 6c). The runtime
+     * resolves the value for whoever is asking and the model never sees it; every use waits for
+     * a person's approval. Any credential not listed is refused.
+     */
+    secrets?: string[];
     /**
      * A compose file the desktop comes up with by default: the desktop plus the services it
      * needs (desktop-stacks.md §2). Every service's networks are replaced by the profile's, and

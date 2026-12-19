@@ -76,17 +76,25 @@ def _error(exc: Exception) -> Content:
 
 #: The ``_meta`` key the runtime sets on every call to a desktop server: the calling run.
 RUN_META_KEY = "swarmkit/run_id"
+#: The value `desktop_type_secret` types, sent by the runtime in the call's `_meta`, never as an
+#: argument: arguments are what the model wrote and what the audit records (connect-in-chat 6c).
+SECRET_META_KEY = "swarmkit/secret"
 
 
-def _calling_run() -> str:
-    """The run this call came from, or "" outside a request or when the caller sent none."""
+def _meta(key: str) -> str:
+    """A string the caller sent in this call's `_meta`, or "" outside a request or when absent."""
     try:
         meta = server.get_context().request_context.meta
     except (LookupError, ValueError, AttributeError):
         return ""
     extra = getattr(meta, "model_extra", None) or {}
-    value = extra.get(RUN_META_KEY, "")
+    value = extra.get(key, "")
     return value if isinstance(value, str) else ""
+
+
+def _calling_run() -> str:
+    """The run this call came from, or "" outside a request or when the caller sent none."""
+    return _meta(RUN_META_KEY)
 
 
 def _in_screen(desktop_id: str, x: int, y: int) -> None:
@@ -184,6 +192,48 @@ async def desktop_type(desktop_id: str, text: str, screenshot: bool = True) -> C
         return await _after(desktop_id, f"Typed {len(text)} characters.", screenshot)
     except DesktopError as exc:
         return _error(exc)
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_type_secret(desktop_id: str, credential: str, screenshot: bool = True) -> Content:
+    """Type a saved credential, such as a password, into the field that has focus (click it
+    first). You name the credential; SwarmKit types its value, which you never see. Only the
+    credentials this desktop's profile lists in `secrets:`, and each use waits for a person's
+    approval. Returns a screenshot unless screenshot is false."""
+    try:
+        desktop = _mgr().get(desktop_id)
+        if credential not in desktop.profile.secrets:
+            listed = ", ".join(sorted(desktop.profile.secrets)) or "none"
+            raise DesktopError(
+                f"profile {desktop.profile.id!r} doesn't allow typing {credential!r} "
+                f"(its secrets: {listed})"
+            )
+        value = _meta(SECRET_META_KEY)
+        if not value:
+            raise DesktopError("no value to type: only the SwarmKit runtime can fill it in")
+        if len(value) > _MAX_TYPE:
+            raise DesktopError(f"the value is longer than {_MAX_TYPE} characters")
+        await _mgr().backend.xdotool(desktop_id, "type", "--delay", "20", "--", value)
+        return await _after(
+            desktop_id, f"Typed {credential} ({len(value)} characters).", screenshot
+        )
+    except DesktopError as exc:
+        return _error(exc)
+
+
+@server.tool(annotations=_READ)
+async def desktop_secret_allowed(desktop_id: str, credential: str) -> str:
+    """Called by the SwarmKit runtime, not by agents: may this desktop's profile type this
+    credential? Returns "" when it may, or why not."""
+    try:
+        desktop = _mgr().get(desktop_id)
+    except DesktopError as exc:
+        return str(exc)
+    if credential in desktop.profile.secrets:
+        return ""
+    listed = ", ".join(sorted(desktop.profile.secrets)) or "none"
+    profile = desktop.profile.id
+    return f"profile {profile!r} doesn't allow typing {credential!r} (its secrets: {listed})"
 
 
 @server.tool(annotations=_WRITE)

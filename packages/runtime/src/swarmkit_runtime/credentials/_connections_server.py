@@ -44,6 +44,8 @@ ADD_TOOL = "connections_add"
 
 _service: CredentialService | None = None
 _addable: tuple[str, ...] = ()
+#: The desktop fallback's row (§4, 6b), or None when the workspace names none.
+_desktop: dict[str, Any] | None = None
 
 
 def _calling_principal() -> str:
@@ -64,6 +66,7 @@ def list_connections(
     *,
     addable: tuple[str, ...] = (),
     catalogue: Any = None,
+    desktop: dict[str, Any] | None = None,
 ) -> str:
     """The listing as the tool returns it: JSON, for the given caller."""
     token = set_current_principal(principal or None)
@@ -72,6 +75,8 @@ def list_connections(
     finally:
         reset_current_principal(token)
     rows.extend(addable_rows(service, addable, category.strip(), catalogue=catalogue))
+    if desktop is not None:  # last, whatever the category: the way when nothing above fits
+        rows.append(dict(desktop))
     return json.dumps(rows)
 
 
@@ -138,10 +143,16 @@ def connections_list(category: str = "") -> str:
     Entries with `addable: true` aren't in the workspace yet: they have a `bundle` id instead of a
     `credential`. Offer one only when the person names it or nothing else fits; if they want it,
     call `connections_add` with that `bundle`, and a person approves adding it.
+
+    A last entry with `fallback: "desktop"` means: when nothing above fits what the person asked
+    for (a site with no connection at all), you may do it on a disposable desktop of that
+    `profile`, the way a person would, with your desktop tools. Say so before you start.
     """
     if _service is None:
         return json.dumps({"error": "the connections server has no workspace loaded"})
-    return list_connections(_service, _calling_principal(), category, addable=_addable)
+    return list_connections(
+        _service, _calling_principal(), category, addable=_addable, desktop=_desktop
+    )
 
 
 @server.tool(name=ADD_TOOL, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
@@ -164,10 +175,11 @@ def run_server(workspace: Path) -> None:
     global _service  # noqa: PLW0603 - one service per server process, set once at start
     from swarmkit_runtime.resolver import resolve_workspace  # noqa: PLC0415
 
-    global _addable  # noqa: PLW0603 - read once at start, like the service
+    global _addable, _desktop  # noqa: PLW0603 - read once at start, like the service
     resolved = resolve_workspace(workspace)
     _service = CredentialService(workspace, credentials_of(resolved))
     _addable = addable_of(resolved)
+    _desktop = desktop_fallback_of(resolved)
     listed = len(_service.connections())
     print(
         f"listing {listed} connectable account(s) and {len(_addable)} addable provider(s) "
@@ -175,6 +187,27 @@ def run_server(workspace: Path) -> None:
         file=sys.stderr,
     )
     server.run()
+
+
+def desktop_fallback_of(workspace: Any) -> dict[str, Any] | None:
+    """The row for `connections.desktop` (§4, 6b), or None when it's unset or names a profile the
+    workspace's `desktops` doesn't declare (`swarmkit validate` reports that one)."""
+    block = getattr(workspace.raw, "connections", None)
+    profile_id = getattr(block, "desktop", None)
+    if profile_id is None:
+        return None
+    profile_id = str(getattr(profile_id, "root", profile_id))
+    desktops = getattr(workspace.raw, "desktops", None)
+    for profile in getattr(desktops, "profiles", None) or []:
+        if str(getattr(profile.id, "root", profile.id)) == profile_id:
+            return {
+                "fallback": "desktop",
+                "profile": profile_id,
+                "label": "a disposable desktop",
+                "description": str(profile.description),
+                "connected": True,
+            }
+    return None
 
 
 def addable_of(workspace: Any) -> tuple[str, ...]:

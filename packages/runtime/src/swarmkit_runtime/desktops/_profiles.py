@@ -53,6 +53,8 @@ class DesktopProfile:
     on_reject: str = "keep"
     #: Actions that wait for a person on desktops of this profile (``click``, ``type``, …).
     approve: frozenset[str] = frozenset()
+    #: Credentials ``desktop_type_secret`` may type here (connect-in-chat.md §4, 6c).
+    secrets: frozenset[str] = frozenset()
     network: str = "deny"
     allow: tuple[str, ...] = ()
     files: tuple[DesktopFile, ...] = ()
@@ -161,6 +163,7 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
         hold_seconds=int(limits.get("hold_seconds", 7200)),
         on_reject=str(raw.get("on_reject", "keep")),
         approve=_approve(raw, network),
+        secrets=frozenset(str(c) for c in raw.get("secrets") or ()),
         network=network,
         allow=allow,
         files=tuple(DesktopFile(_inside(root, f["from"]), f["to"]) for f in raw.get("files") or ()),
@@ -190,6 +193,18 @@ def load_desktops_config(workspace_root: Path | str) -> DesktopsConfig:
     profiles = {p["id"]: _profile(root, p) for p in block["profiles"]}
     if len(profiles) != len(block["profiles"]):
         raise DesktopsConfigError(f"{path}: two desktop profiles share an id")
+    declared = set((data.get("credentials") or {}).keys())
+    for profile in profiles.values():
+        if unknown := sorted(profile.secrets - declared):
+            raise DesktopsConfigError(
+                f"desktop profile {profile.id!r} lists secrets the workspace doesn't declare in "
+                f"credentials: {', '.join(unknown)}"
+            )
+    fallback = (data.get("connections") or {}).get("desktop")
+    if fallback and fallback not in profiles:
+        raise DesktopsConfigError(
+            f"connections.desktop names {fallback!r}, which isn't one of the desktop profiles"
+        )
     return DesktopsConfig(
         workspace_root=root,
         max_concurrent=int(block.get("max_concurrent", 2)),

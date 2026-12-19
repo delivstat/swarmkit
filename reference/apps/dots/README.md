@@ -128,6 +128,15 @@ SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
 
 Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route. With two people (`--per-person`, below the flow's header), `scripts/people-flow.mjs` checks each gets their own (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`). Ask "Check my Fernmail" to add a provider from the chat; `scripts/add-flow.mjs` checks it.
 
+A site with no connection at all falls back to a desktop (`connections.desktop`). Serve the demo workspace with Ledger Post, a stand-in webmail site that has only a sign-in page, run as a desktop stack (needs Docker):
+
+```bash
+uv run python packages/runtime/demos/dots_desktop_fallback_serve.py --port 8199
+SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev -p 3500
+```
+
+Ask the Mail Dot "Check my Ledger Post mail". The desktop opens beside the chat; the chat asks for the Ledger Post password (type `lp-Demo-4417`), then for approval to type it; the Dot signs in and reads the inbox. `scripts/desktop-fallback-flow.mjs` drives and checks it, including that the site saw the sign-in and that the password went only to the secret route.
+
 **Adding a provider.** The demo workspace offers `gmail` and `google-calendar` from the [skill catalogue](https://github.com/delivstat/swarmkit-skills) under `connections: addable`. When a person names one the workspace doesn't have, the Mail Dot shows an "Add …?" card with its server address; only an administrator (the owner) can add it, which writes its server, skills and credential and grants it to the Mail Dot. The run then goes on to the sign-in card.
 
 ## Structure
