@@ -1,4 +1,11 @@
-import { connectRequestOf, forwardedHeaders, loginBody, oauthResult } from "@/lib/connect";
+import {
+	MAX_SECRET_LENGTH,
+	connectRequestOf,
+	forwardedHeaders,
+	loginBody,
+	oauthResult,
+	secretBody,
+} from "@/lib/connect";
 import { describe, expect, it } from "vitest";
 
 const connect = {
@@ -19,9 +26,27 @@ describe("connectRequestOf", () => {
 			id: "connect-abc",
 			credential: "gmail",
 			label: "Gmail",
+			kind: "oauth",
 			endpoint: "https://gmailmcp.googleapis.com/mcp/v1",
+			hint: "",
 			message: connect.message,
 		});
+	});
+	it("reads a stored-secret request, which needs no endpoint", () => {
+		const stored = {
+			...connect,
+			metadata: { credential: "fastmail", label: "Fastmail", kind: "stored", hint: "Settings." },
+		};
+		expect(connectRequestOf(stored)).toMatchObject({
+			credential: "fastmail",
+			kind: "stored",
+			endpoint: "",
+			hint: "Settings.",
+		});
+	});
+	it("never sends a stored secret to a URL the interrupt names", () => {
+		const m = { credential: "fastmail", kind: "stored", endpoint: "https://evil.example" };
+		expect(connectRequestOf({ ...connect, metadata: m })?.endpoint).toBe("");
 	});
 	it("ignores an approval", () => {
 		expect(connectRequestOf({ ...connect, reason: "tool_approval" })).toBeUndefined();
@@ -87,5 +112,19 @@ describe("oauthResult", () => {
 			oauthResult({ origin: "https://evil.example", data: { swarmkitOAuth: true } }, own),
 		).toBeUndefined();
 		expect(oauthResult({ origin: own, data: "hello" }, own)).toBeUndefined();
+	});
+});
+
+describe("secretBody", () => {
+	it("passes a secret through unchanged", () => {
+		expect(secretBody({ secret: " app-pass " })).toEqual({ secret: " app-pass " });
+	});
+	it("names what's wrong", () => {
+		expect(secretBody({ secret: "   " })).toEqual({ error: "empty_secret" });
+		expect(secretBody({ key: "x" })).toEqual({ error: "empty_secret" });
+		expect(secretBody(null)).toEqual({ error: "empty_secret" });
+		expect(secretBody({ secret: "x".repeat(MAX_SECRET_LENGTH + 1) })).toEqual({
+			error: "secret_too_long",
+		});
 	});
 });

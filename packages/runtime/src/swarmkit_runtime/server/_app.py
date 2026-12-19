@@ -474,6 +474,8 @@ def create_app(  # noqa: PLR0915
     # On app.state so the review routes can resume a run whose gate was just satisfied, without
     # importing the job routes (extracting-the-channels.md: a resolved gate resumes its run).
     app.state.job_store = job_store
+    # Routes that allow `run` but need more for a shared account check the caller themselves.
+    app.state.auth_provider = _auth
     _register_job_routes(app, job_store)
     _register_conversation_routes(app, workspace_path)
     # Before the CRUD routes: `GET /api/skills/check` must beat `GET /api/skills/{skill_id}`.

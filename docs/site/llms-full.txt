@@ -86,10 +86,11 @@ This file is also published on the docs site at <https://delivstat.github.io/swa
 
 **Two tiers.** This `llms.txt` is the compact, link-first map. Its companion **[`llms-full.txt`](https://delivstat.github.io/swarmkit/llms-full.txt)** inlines the *full text* of the playbook, all 11 artifact references, and the core design notes into one file — fetch it once and you have the entire corpus, no link-following. Use `llms.txt` to navigate; use `llms-full.txt` when you want everything in context at once.
 
-**Status:** runtime v1.289.0 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 28 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
+**Status:** runtime v1.290.0 (1.0.0 was 2026-04-26); `swarmkit-schema`, `swarmkit-webui` and `swarmkit-control-plane` version independently. Phases 1–5 of the implementation plan shipped: the runtime, CLI and `swarmkit serve`; harness executors (M19); the topology canvas (M20); the fleet control plane. **Sequencing lives in your application, not in SwarmKit** — the bundled pipeline (`kind: StageGraph`, the saga controller, `swarmkit orchestrator`, `swarmkit pipeline`, `POST /pipelines/*`) was removed in 1.189.0; what stays is one bounded governed run, its gates, and its record, with `examples/pipeline-orchestrator/` as a reference application that imports no runtime module. What SwarmKit is, in one line each: reusable `Funnel` gates (`validate → judge → review → approve`; only humans approve; a gate **defers** the run and `POST /jobs/{id}/resume` continues it), multi-party approval over a `RoleRegistry`, `Contract` locks as a checked vocabulary, correlated runs and an append-only audit; skills as the one capability primitive (`mcp_tool`, `llm_prompt`, `composed`, `command`, `agent`) with `requires:` ordering enforced at the permission seam; 12 declarative model providers over four wire-format families; MCP with Docker sandboxing, permission tiers and per-tool `effects`; harness executors as declarative `adapter.yaml`; memory on by default (governed + workspace); one storage service (SQLite or Postgres) behind every store; OpenTelemetry, intent-drift detection, audit redaction, circuit breakers; a self-hosted fleet control plane; the `swarmkit-skills` catalogue reachable from `swarmkit skill` and the portal. **12 canonical artifact schemas** (topology, workspace, archetype, skill, funnel, contract, eval-set, role-registry, trigger, executor-adapter, model-provider + the embedded approval-policy). Reference libraries: 3 reference topologies, 28 skills, 16 archetypes, plus the SDLC example workspace. Recent changes are listed by version in the next section; the [changelog](https://delivstat.github.io/swarmkit/releases/changelog/) has every release.
 
 ## Recent changes (newest first, by runtime version)
 
+- **1.290.0** — **feat(runtime):** a key or app password a person enters once, for a provider with no OAuth (connect-in-chat slice 4). Credential source `stored` (schema 1.64.0, TS 0.36.0): kept encrypted per owner in the OAuth token store, so `identity: per-user` works; `PUT /api/connect/{credential}/secret` stores it for the caller (`run` tier), audited as `credential.secret_stored` without the value, returned by nothing. A call missing it parks like a missing sign-in; the AG-UI interrupt carries `kind: "stored"` and `config.hint`. dots shows a password field, and holds a key pasted into the chat instead of sending it.
 - **1.289.0** — **feat(runtime):** an agent can see which accounts a person connects and whether they have (connect-in-chat slice 3). Credentials take `label` and `category` (one kind or a list; schema 1.63.0, TS 0.35.0); the bundled `swarmkit connections-server` (stdio, read-only) lists those with a category through `connections_list(category?)`, told the caller in MCP `_meta` only when it is that command; reference skill `connections-list`. The sign-in card uses the label. dots gains a Mail Dot over Gmail, Google Calendar and Outlook (Softeria's `ms-365-mcp-server`, compose profile `outlook`) that asks "Gmail or Outlook?" only when it has to.
 - **1.288.0** — **fix(runtime):** an AG-UI chat's reply is the run's answer only (#1244). Progress lines ("[root] thinking...", job and review ids) were sent as message text and ran into the answer in every bubble; they're now `CUSTOM` events named `swarmkit.progress`, for clients that want a log. A run that ends without output says why in one sentence ("Waiting for you to connect Outlook.").
 - **1.287.1** — **fix(runtime):** OAuth discovery finds the protected-resource metadata at RFC 9728's well-known address with the endpoint's path inserted (#1242), and an authorization server with a path by RFC 8414 path insertion. Google's Gmail and Calendar MCP servers publish only `/.well-known/oauth-protected-resource/mcp/v1`, so signing in to them answered "No OAuth metadata". Google offers no self-registration: register one Google OAuth client with `POST /api/oauth/clients`.
@@ -1406,7 +1407,7 @@ Only `apiVersion`, `kind`, and `metadata` (`id` + `name`) are required; everythi
 | `memory` | Memory on by default: `enabled` (default `true`), `reader` (`max_results`, `similarity_threshold`, `search_scope`) and `writer` (`min_output_length`) for the automatically bound `memory-reader` / `memory-writer`; the `governed-memory` and `memory-reconcile` skills are bundled unless the workspace defines its own. `enabled: false` switches everything automatic off — [Workspace memory](workspace-memory.md). |
 | `identity` | Human-identity provider (`builtin`/`auth0`/`okta`/`google`/`azure-ad`/`oidc`). |
 | `model_providers` | Python-class registrations (`class`, `provider_id`, `config`) for a custom `ModelProvider`. The usual way to add a provider is a YAML file in `<workspace>/providers/` — see [Model provider](model-provider.md). |
-| `credentials` | Named credential **references** (never literals): each `{ source, config }` where `source` is `env`, `file`, or `oauth` (a token obtained by logging in from the portal, stored encrypted per owner and refreshed before a run — see [Connections](connections.md)). `identity` (`global` or `per-user`) says whose it is; `label` and `category` (one kind or a list) mark an account a person connects for themselves, which `swarmkit connections-server` lists for agents ([Which accounts an agent can offer](connections.md#which-accounts-an-agent-can-offer)). The cloud sources (`hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin`) are accepted by the schema and refused at resolution until a `SecretsProvider` is wired for them. |
+| `credentials` | Named credential **references** (never literals): each `{ source, config }` where `source` is `env`, `file`, `oauth` (a token obtained by logging in from the portal, stored encrypted per owner and refreshed before a run — see [Connections](connections.md)) or `stored` (a key or app password a person enters once, from a chat's card or `PUT /api/connect/{credential}/secret`, kept encrypted per owner; `config.hint` says where to find it). `identity` (`global` or `per-user`) says whose it is; `label` and `category` (one kind or a list) mark an account a person connects for themselves, which `swarmkit connections-server` lists for agents ([Which accounts an agent can offer](connections.md#which-accounts-an-agent-can-offer)). The cloud sources (`hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin`) are accepted by the schema and refused at resolution until a `SecretsProvider` is wired for them. |
 | `mcp_servers` | The MCP registry: `id`, `transport` (`stdio`+`command` or `http`+`endpoint`), `env`, `credentials_ref`, `sandboxed`/`sandbox_image`, governance `permission` tiers (`open`/`cautious`/`strict`/`readonly`), and `run_context` (`{key: pattern}`: an `http` endpoint may read `{run.context.<key>}`, so each run connects to its own URL — see [Servers scoped to the run](#servers-scoped-to-the-run)). |
 | `storage` | Backends for `checkpoints`, `audit`, `runtime` (jobs/conversations/usage), `artifacts`, `memory`, `fleet` and `knowledge_bases` (`default_backend: sqlite \| postgres`) — each `sqlite` or `postgres`, following `storage.runtime` unless they declare their own block ([Storage](storage.md)). `storage.artifacts` additionally takes `database_url` (override the inherited connection URL) or, for the `s3` backend, `bucket` (needs the `boto3` optional dependency). |
 | `context_compression` | Opt-in read-side compression of bulk tool output: `backend` (`off` default / `columnar` / `headtail` / `plugin`, the last with `backend_class`), `min_bytes` (below which nothing is compressed), and `overrides[]` per surface — each with `match` (tool name glob) or `match_server` (glob on the backing MCP server id, e.g. `logs-*`) and its own `backend` / `min_bytes`. |
@@ -3657,7 +3658,7 @@ docker run -v ./workspace:/workspace \
 
 # HTTP API
 
-Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 124 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
+Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 125 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
 
 Paths are relative to the server root. `{...}` segments are path parameters.
 
@@ -3802,6 +3803,7 @@ Paths are relative to the server root. `{...}` segments are path parameters.
 | `PUT` | `/api/archetypes/{archetype_id}` | Replace an archetype's YAML; validated before it is written. |
 | `GET` | `/api/archetypes/{archetype_id}/yaml` | An archetype's YAML as written on disk. |
 | `GET` | `/api/artifacts/raw/{ref}` | An artifact's bytes with its media type, so an `<img src>` can show a screenshot. |
+| `PUT` | `/api/connect/{credential_id}/secret` | Keep a secret a person entered for a `stored` credential (connect-in-chat.md §5). |
 | `PUT` | `/api/contracts/{contract_id}` | Replace a contract's YAML; validated before it is written. |
 | `GET` | `/api/contracts/{contract_id}/yaml` | A contract's YAML as written on disk. |
 | `GET` | `/api/evals` | Every valid eval set, each with its last run's status and pass rate. |
@@ -3882,6 +3884,7 @@ credential declared in YAML could fail to reach the server it was declared for.
 | `env` | the named environment variable | `config.env` |
 | `file` | the file's contents | `config.path` |
 | `oauth` | a token from the runtime's encrypted store | obtained by logging in from the portal; refreshed automatically — below |
+| `stored` | a key or app password from the same encrypted store | entered once by a person, per owner (`PUT /api/connect/{credential}/secret`); for providers with no OAuth — [below](#a-key-or-app-password-instead-of-a-sign-in) |
 | `hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin` | — | accepted by the schema, **refused at resolution** with a message naming the missing `SecretsProvider`. Declaring one does not make it work. |
 
 A resolved secret reaches an MCP server as `Authorization: Bearer <token>` on an `http` transport, or
@@ -3968,7 +3971,7 @@ connection for a calendar.
 message telling them to connect — it does not quietly use a designated owner's token, or the sole
 stored one. That refusal is the point: without it, a workspace that worked in development would,
 deployed with auth on, serve every caller from the developer's token. It also requires a source that
-can key a secret by owner (today `oauth`; `env` and `file` are the same bytes for everyone), an
+can key a secret by owner (`oauth` or `stored`; `env` and `file` are the same bytes for everyone), an
 authenticated caller, and no literal `config.owner` — which the schema refuses outright, since
 naming an owner contradicts deriving one.
 
@@ -4072,6 +4075,49 @@ Use it through the reference skill `reference/skills/connections-list.yaml`.
 An agent's prompt then decides: one connected, use it; none connected and one offered, call it (the
 chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
 (`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
+
+## A key or app password instead of a sign-in
+
+Some providers have no OAuth, only an API key or an app password: a self-hosted mail server, a small
+SaaS. Declare them `source: stored`:
+
+```yaml
+credentials:
+  work-mail:
+    source: stored
+    label: Work mail
+    category: mail
+    config:
+      hint: An app password from your mail server's settings, under Security, App passwords.
+
+mcp_servers:
+  - id: work-mail
+    transport: http
+    endpoint: https://mail.example.com/mcp
+    credentials_ref: work-mail
+    permission: readonly
+```
+
+- **A person enters it once,** and it's kept encrypted in the same store as OAuth tokens, with the
+  same key (`.swarmkit/oauth.key` or `SWARMKIT_OAUTH_KEY`), per owner. So it works with
+  `identity: per-user`, which `env` and `file` can't.
+- **`PUT /api/connect/{credential}/secret`** with `{"secret": "…"}` stores it for the caller: a
+  `per-user` credential as the caller's own; a `global` one as its `config.owner`, else the caller,
+  who becomes its sole owner (the same rule as a sign-in). For a `per-user` credential it's the
+  `run` tier, like disconnecting: a person's own account. A shared (`global`) one needs an
+  administrator (403 otherwise), since its first stored owner is the one every run uses. It answers `{"credential", "connected": true}`, and
+  refuses an undeclared credential (404), one that isn't `stored`, and an empty value or one over
+  8,192 characters (422).
+- **Nothing returns it.** The credentials listing shows it as a stored row (provider `stored`)
+  without the value; the audit log records `credential.secret_stored` with the credential, owner and
+  who stored it, never the value; `DELETE /api/oauth/credentials/{credential}` forgets it.
+- **A call that needs it and finds none** asks a person, as a missing sign-in does: the AG-UI
+  interrupt has `metadata.kind: "stored"` and the workspace's `hint`, and no `endpoint`. A chat shows
+  a password field that posts to that route, never to the run ([Connect an account from the
+  chat](../guides/connect-in-chat.md#a-key-or-app-password)).
+- **It reaches the server** the way any credential does: `Authorization: Bearer <secret>` over
+  `http`, or `{credential.work-mail}` in `headers` or a stdio server's `env` where the server wants it
+  somewhere else.
 
 ## Forgetting a token
 

@@ -7,10 +7,26 @@ import { useEffect, useRef, useState } from "react";
 // "Sign in" opens the provider in a popup; when the popup reports back, the run resumes on its
 // own with `connected`. "Not now" resumes it with `declined`. The token goes from the provider to
 // SwarmKit's encrypted store: neither this card nor the model ever sees it.
+//
+// A provider without OAuth (`kind: "stored"`, §5) gets a password field instead. It posts to
+// /api/connect/<credential>/secret, never to the run, and is cleared once sent.
 
 export type ConnectAnswer = { action: "connected" | "declined" };
 
-type Phase = "idle" | "starting" | "signing-in" | "resuming";
+type Phase = "idle" | "starting" | "signing-in" | "saving" | "resuming";
+
+/** Keep a key or app password for a `stored` credential; throws with serve's reason. */
+export async function saveSecret(credential: string, secret: string): Promise<void> {
+	const res = await fetch(`/api/connect/${encodeURIComponent(credential)}/secret`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ secret }),
+	});
+	if (!res.ok) {
+		const body = (await res.json().catch(() => ({}))) as { error?: string };
+		throw new Error(body.error ?? `The key couldn't be saved (HTTP ${res.status}).`);
+	}
+}
 
 export function ConnectCard({
 	request,
@@ -21,6 +37,7 @@ export function ConnectCard({
 }): React.ReactElement {
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [error, setError] = useState<string>();
+	const [secret, setSecret] = useState("");
 	const popup = useRef<Window | null>(null);
 	const answering = useRef(false);
 
@@ -99,7 +116,88 @@ export function ConnectCard({
 		}
 	};
 
+	const save = async (event: React.FormEvent): Promise<void> => {
+		event.preventDefault();
+		if (!secret.trim() || phase !== "idle") return;
+		setError(undefined);
+		setPhase("saving");
+		const value = secret;
+		setSecret(""); // gone from the page whether or not it's accepted
+		try {
+			await saveSecret(request.credential, value);
+		} catch (e) {
+			setPhase("idle");
+			setError(e instanceof Error ? e.message : String(e));
+			return;
+		}
+		setPhase("idle");
+		await answer("connected");
+	};
+
 	const busy = phase !== "idle";
+	if (request.kind === "stored") {
+		return (
+			<form
+				className="rounded-lg border border-primary/60 bg-primary/5 p-3 text-sm"
+				data-testid="connect-card"
+				data-kind="stored"
+				onSubmit={(e) => void save(e)}
+				autoComplete="off"
+			>
+				<p className="font-medium">Connect {request.label} to continue</p>
+				<p className="mt-1 text-muted-foreground">{request.message}</p>
+				{request.hint ? <p className="mt-1 text-xs text-muted-foreground">{request.hint}</p> : null}
+				<label
+					className="mt-2 block text-xs text-muted-foreground"
+					htmlFor={`secret-${request.id}`}
+				>
+					{request.label} key or app password
+				</label>
+				<input
+					id={`secret-${request.id}`}
+					type="password"
+					autoComplete="off"
+					spellCheck={false}
+					className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1"
+					value={secret}
+					onChange={(e) => setSecret(e.target.value)}
+					disabled={busy}
+				/>
+				<p className="mt-1 text-xs text-muted-foreground">
+					It's kept encrypted by this workspace and used only for {request.label}. It doesn't go
+					into the chat, and the assistant never sees it.
+				</p>
+				{error ? (
+					<p className="mt-2 text-destructive" role="alert">
+						{error}
+					</p>
+				) : null}
+				<div className="mt-2 flex items-center gap-2">
+					<button
+						type="submit"
+						className="rounded-md bg-primary px-3 py-1 font-medium text-primary-foreground disabled:opacity-60"
+						disabled={busy || !secret.trim()}
+					>
+						Save and continue
+					</button>
+					<button
+						type="button"
+						className="rounded-md border border-border px-3 py-1 disabled:opacity-60"
+						onClick={() => void answer("declined")}
+						disabled={busy}
+					>
+						Not now
+					</button>
+					{phase === "saving" ? (
+						<span className="text-xs text-muted-foreground">Saving…</span>
+					) : null}
+					{phase === "resuming" ? (
+						<span className="text-xs text-muted-foreground">Continuing…</span>
+					) : null}
+				</div>
+			</form>
+		);
+	}
 	return (
 		<div
 			className="rounded-lg border border-primary/60 bg-primary/5 p-3 text-sm"

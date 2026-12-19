@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import os
 import secrets
 import sys
 from typing import Any
@@ -40,6 +41,10 @@ server = FastMCP("fake-mail", host="127.0.0.1", port=PORT)
 #: code → what it was issued for; token → who it belongs to.
 _codes: dict[str, dict[str, str]] = {}
 _tokens: set[str] = set()
+#: An app password the inbox also takes, for a provider connected with a `stored` secret instead
+#: of OAuth (connect-in-chat.md §5). From the environment, so it isn't in the process list.
+if os.environ.get("FAKE_MAIL_APP_PASSWORD"):
+    _tokens.add(os.environ["FAKE_MAIL_APP_PASSWORD"])
 
 INBOX = [
     ("Priya", "Q3 report draft"),

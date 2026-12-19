@@ -15,6 +15,7 @@ import html
 import json
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -58,6 +59,21 @@ def _owner_of(request: Request) -> str:
     """
     identity = getattr(request.state, "identity", None)
     return str(getattr(identity, "client_id", "") or "local")
+
+
+async def _may_change_shared(request: Request) -> bool:
+    """Whether the caller may set a `global` (shared) account: an administrator only.
+
+    Storing a secret, or signing in, for your own `per-user` account is `run` work: the owner is
+    you. A shared account is everyone's, and its first stored owner becomes the one every run
+    uses (`_sole_owner`), so letting any `run` caller set it would let one person put their
+    account, or a key of their choosing, behind everybody's runs.
+    """
+    auth = getattr(request.app.state, "auth_provider", None)
+    identity = getattr(request.state, "identity", None)
+    if auth is None or identity is None:
+        return True
+    return bool(await auth.authorize(identity, "serve", "admin"))
 
 
 def _declared_credentials(request: Request) -> dict[str, Any]:
@@ -408,6 +424,56 @@ def _register_oauth_routes(app: FastAPI, service: OAuthService) -> None:  # noqa
         """Forget a token, and revoke it upstream where the provider supports revocation."""
         async with httpx.AsyncClient(timeout=10.0) as client:
             return await service.store.delete(credential_id, _owner_of(request), client=client)
+
+    @app.put("/api/connect/{credential_id}/secret")
+    async def store_secret(credential_id: str, request: Request) -> dict[str, Any]:
+        """Keep a secret a person entered for a `stored` credential (connect-in-chat.md §5).
+
+        The chat's secret card posts here, never to the run, so the value never reaches a
+        message, the model or the run's input. It is encrypted at rest, audited without its
+        value, and returned by nothing.
+        """
+        from swarmkit_runtime.credentials import CredentialError  # noqa: PLC0415
+        from swarmkit_runtime.credentials._service import PER_USER, identity_of  # noqa: PLC0415
+        from swarmkit_runtime.governance import AuditEvent  # noqa: PLC0415
+
+        runtime = getattr(request.app.state, "runtime", None)
+        credentials = getattr(runtime, "_credential_service", None)
+        if credentials is None:
+            raise HTTPException(status_code=503, detail="no workspace is loaded")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        secret = body.get("secret") if isinstance(body, dict) else None
+        if not isinstance(secret, str):
+            raise HTTPException(status_code=422, detail='send {"secret": "…"}')
+        requester = _owner_of(request)
+        try:
+            entry = credentials.entry(credential_id)
+        except CredentialError as exc:
+            raise HTTPException(status_code=404, detail=f"no credential {credential_id!r}") from exc
+        if identity_of(entry) != PER_USER and not await _may_change_shared(request):
+            raise HTTPException(
+                status_code=403,
+                detail=f"{credential_id!r} is a shared account; only an administrator can set it",
+            )
+        try:
+            owner = credentials.store_secret(credential_id, secret, requester=requester)
+        except CredentialError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        governance = getattr(runtime, "governance", None)
+        if governance is not None:
+            await governance.record_event(
+                AuditEvent(
+                    event_type="credential.secret_stored",
+                    agent_id=requester,
+                    timestamp=datetime.now(tz=UTC),
+                    payload={"credential": credential_id, "owner": owner, "identity": requester},
+                )
+            )
+        logger.info("secret for credential %r stored for %s", credential_id, owner)
+        return {"credential": credential_id, "connected": True}
 
     @app.get("/api/oauth/clients")
     async def list_oauth_clients() -> dict[str, Any]:

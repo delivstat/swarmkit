@@ -112,7 +112,10 @@ def _connect_interrupt(item: ReviewItem, job_id: str) -> dict[str, Any]:
         "label": out.get("label") or out.get("credential"),
         # What `POST /api/oauth/login` takes with the credential to start the sign-in.
         "endpoint": out.get("endpoint") or None,
-        "kind": "oauth",
+        # `oauth`: a sign-in button. `stored`: a password field that posts to
+        # `PUT /api/connect/{credential}/secret`, never to the run.
+        "kind": out.get("via") or "oauth",
+        "hint": out.get("hint") or None,
     }
     return {
         "id": item.id,

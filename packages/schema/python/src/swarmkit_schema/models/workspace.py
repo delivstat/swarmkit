@@ -296,12 +296,13 @@ class ModelProviderRegistration(BaseModel):
 
 class Source(StrEnum):
     """
-    Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's token store: the value is obtained by logging in once from the portal or CLI, and refreshed automatically at the point of use — see design/details/mcp-oauth.md and credential-service.md.
+    Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's token store: the value is obtained by logging in once from the portal or CLI, and refreshed automatically at the point of use — see design/details/mcp-oauth.md and credential-service.md. `stored` is a secret (an API key, an app password) a person enters once, from the chat's card or `PUT /api/connect/{credential}/secret`; kept encrypted in the same store as OAuth tokens, per owner, so it works with `identity: per-user`. `config.hint` tells the person where to find it. See design/details/connect-in-chat.md §5.
     """
 
     env = "env"
     file = "file"
     oauth = "oauth"
+    stored = "stored"
     hashicorp_vault = "hashicorp-vault"
     aws_secrets_manager = "aws-secrets-manager"
     gcp_secret_manager = "gcp-secret-manager"
@@ -347,7 +348,7 @@ class CredentialRef(BaseModel):
     )
     source: Source = Field(
         ...,
-        description="Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's token store: the value is obtained by logging in once from the portal or CLI, and refreshed automatically at the point of use — see design/details/mcp-oauth.md and credential-service.md.",
+        description="Which SecretsProvider resolves this credential. `oauth` resolves through the runtime's token store: the value is obtained by logging in once from the portal or CLI, and refreshed automatically at the point of use — see design/details/mcp-oauth.md and credential-service.md. `stored` is a secret (an API key, an app password) a person enters once, from the chat's card or `PUT /api/connect/{credential}/secret`; kept encrypted in the same store as OAuth tokens, per owner, so it works with `identity: per-user`. `config.hint` tells the person where to find it. See design/details/connect-in-chat.md §5.",
     )
     identity: Identity1 | None = Field(
         "global",

@@ -35,6 +35,7 @@ credential declared in YAML could fail to reach the server it was declared for.
 | `env` | the named environment variable | `config.env` |
 | `file` | the file's contents | `config.path` |
 | `oauth` | a token from the runtime's encrypted store | obtained by logging in from the portal; refreshed automatically — below |
+| `stored` | a key or app password from the same encrypted store | entered once by a person, per owner (`PUT /api/connect/{credential}/secret`); for providers with no OAuth — [below](#a-key-or-app-password-instead-of-a-sign-in) |
 | `hashicorp-vault`, `aws-secrets-manager`, `gcp-secret-manager`, `azure-key-vault`, `plugin` | — | accepted by the schema, **refused at resolution** with a message naming the missing `SecretsProvider`. Declaring one does not make it work. |
 
 A resolved secret reaches an MCP server as `Authorization: Bearer <token>` on an `http` transport, or
@@ -121,7 +122,7 @@ connection for a calendar.
 message telling them to connect — it does not quietly use a designated owner's token, or the sole
 stored one. That refusal is the point: without it, a workspace that worked in development would,
 deployed with auth on, serve every caller from the developer's token. It also requires a source that
-can key a secret by owner (today `oauth`; `env` and `file` are the same bytes for everyone), an
+can key a secret by owner (`oauth` or `stored`; `env` and `file` are the same bytes for everyone), an
 authenticated caller, and no literal `config.owner` — which the schema refuses outright, since
 naming an owner contradicts deriving one.
 
@@ -225,6 +226,49 @@ Use it through the reference skill `reference/skills/connections-list.yaml`.
 An agent's prompt then decides: one connected, use it; none connected and one offered, call it (the
 chat asks the person to sign in); none connected and several offered, ask which. dots' Mail Dot
 (`reference/apps/dots/demo-workspace/topologies/mail.yaml`) is the worked example.
+
+## A key or app password instead of a sign-in
+
+Some providers have no OAuth, only an API key or an app password: a self-hosted mail server, a small
+SaaS. Declare them `source: stored`:
+
+```yaml
+credentials:
+  work-mail:
+    source: stored
+    label: Work mail
+    category: mail
+    config:
+      hint: An app password from your mail server's settings, under Security, App passwords.
+
+mcp_servers:
+  - id: work-mail
+    transport: http
+    endpoint: https://mail.example.com/mcp
+    credentials_ref: work-mail
+    permission: readonly
+```
+
+- **A person enters it once,** and it's kept encrypted in the same store as OAuth tokens, with the
+  same key (`.swarmkit/oauth.key` or `SWARMKIT_OAUTH_KEY`), per owner. So it works with
+  `identity: per-user`, which `env` and `file` can't.
+- **`PUT /api/connect/{credential}/secret`** with `{"secret": "…"}` stores it for the caller: a
+  `per-user` credential as the caller's own; a `global` one as its `config.owner`, else the caller,
+  who becomes its sole owner (the same rule as a sign-in). For a `per-user` credential it's the
+  `run` tier, like disconnecting: a person's own account. A shared (`global`) one needs an
+  administrator (403 otherwise), since its first stored owner is the one every run uses. It answers `{"credential", "connected": true}`, and
+  refuses an undeclared credential (404), one that isn't `stored`, and an empty value or one over
+  8,192 characters (422).
+- **Nothing returns it.** The credentials listing shows it as a stored row (provider `stored`)
+  without the value; the audit log records `credential.secret_stored` with the credential, owner and
+  who stored it, never the value; `DELETE /api/oauth/credentials/{credential}` forgets it.
+- **A call that needs it and finds none** asks a person, as a missing sign-in does: the AG-UI
+  interrupt has `metadata.kind: "stored"` and the workspace's `hint`, and no `endpoint`. A chat shows
+  a password field that posts to that route, never to the run ([Connect an account from the
+  chat](../guides/connect-in-chat.md#a-key-or-app-password)).
+- **It reaches the server** the way any credential does: `Authorization: Bearer <secret>` over
+  `http`, or `{credential.work-mail}` in `headers` or a stdio server's `env` where the server wants it
+  somewhere else.
 
 ## Forgetting a token
 

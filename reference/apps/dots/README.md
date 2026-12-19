@@ -106,9 +106,10 @@ When a Dot needs an account nobody has connected ("check my mail"), the run paus
 - **The Mail Dot** checks mail and calendar. The workspace offers Gmail, Google Calendar and Outlook, each with a `label` and a `category`; the bundled `swarmkit connections-server` tells the agent which exist and which you've connected, so it asks "Gmail or Outlook?" only when it has to.
 - **Gmail and Google Calendar** are Google's own MCP servers. Google needs one OAuth client: create it in Google Cloud with `http://localhost:3000/auth/mcp/callback` (your dots origin) as a redirect URI, then register it once:
   `curl -X POST http://localhost:8000/api/oauth/clients -H 'content-type: application/json' -d '{"issuer":"https://accounts.google.com","client_id":"…","client_secret":"…","client_type":"web"}'`
+- **A key or app password** (a provider with no OAuth, `source: stored`) gets a password field on the card instead of a sign-in. It goes to serve's encrypted store through `/api/connect/<credential>/secret`, never into the chat. A key pasted into the chat box by mistake is held before it's sent (`lib/secret-guard.ts`), with the choice to save it on the card, send it anyway, or discard it.
 - **Outlook** is Softeria's `ms-365-mcp-server`, read-only, mail and calendar only: `docker compose --profile outlook up`. It registers itself with Microsoft; for anything beyond a local try, register your own Entra app with dots' callback and set `MS365_MCP_CLIENT_ID`.
 
-To try it without real accounts or paid model calls, serve the demo workspace with two fake providers standing in for Gmail and Outlook (real OAuth: PKCE, a consent page, a token only each accepts) and a scripted Mail Dot:
+To try it without real accounts or paid model calls, serve the demo workspace with fake providers standing in for Gmail and Outlook (real OAuth: PKCE, a consent page, a token only each accepts), a third, Work mail, that takes an app password (added to the demo's copy only), and a scripted Mail Dot:
 
 ```bash
 # terminal 1 — in the main repo
@@ -118,7 +119,7 @@ uv run python packages/runtime/demos/dots_connect_serve.py --port 8199
 SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
 ```
 
-Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
+Open the Mail Dot and ask "Check my mail". `scripts/connect-flow.mjs` drives and checks the whole flow, including that no token reached the browser and that Work mail's app password went only to the secret route (`SESSION_SECRET=… node scripts/connect-flow.mjs [--shots <dir>] [--video <dir>]`).
 
 ## Structure
 
