@@ -274,6 +274,60 @@ async def test_discovery_follows_the_401_to_the_authorization_server() -> None:
 
 
 @pytest.mark.asyncio
+async def test_discovery_finds_path_specific_protected_resource_metadata() -> None:
+    """RFC 9728: the well-known address with the endpoint's path inserted. Google's Gmail and
+    Calendar servers publish only there, and name nothing in the probe's 401 (#1242)."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen.append(url)
+        if url == "https://gmail.example/.well-known/oauth-protected-resource/mcp/v1":
+            return httpx.Response(200, json={"authorization_servers": ["https://idp.example"]})
+        if url == "https://idp.example/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json=METADATA)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        meta = await discover_metadata("https://gmail.example/mcp/v1", client=client)
+    assert meta["token_endpoint"] == METADATA["token_endpoint"]
+    # Path-specific before the root one.
+    assert "https://gmail.example/.well-known/oauth-protected-resource" not in seen
+
+
+@pytest.mark.asyncio
+async def test_discovery_finds_root_protected_resource_metadata() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "https://mcp.example/.well-known/oauth-protected-resource":
+            return httpx.Response(200, json={"authorization_servers": ["https://idp.example"]})
+        if url == "https://idp.example/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json=METADATA)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        meta = await discover_metadata("https://mcp.example/mcp", client=client)
+    assert meta["authorization_endpoint"] == METADATA["authorization_endpoint"]
+
+
+@pytest.mark.asyncio
+async def test_an_issuer_with_a_path_is_found_by_rfc_8414_path_insertion() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "https://mcp.example/.well-known/oauth-protected-resource/mcp":
+            return httpx.Response(
+                200, json={"authorization_servers": ["https://idp.example/tenant-a"]}
+            )
+        if url == "https://idp.example/.well-known/oauth-authorization-server/tenant-a":
+            return httpx.Response(200, json=METADATA)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        meta = await discover_metadata("https://mcp.example/mcp", client=client)
+    assert meta["token_endpoint"] == METADATA["token_endpoint"]
+
+
+@pytest.mark.asyncio
 async def test_discovery_says_what_to_do_when_there_is_no_metadata() -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(404))
