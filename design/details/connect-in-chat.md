@@ -2,7 +2,7 @@
 title: Connect an account from the chat
 description: A person asks a Dot to check their mail; if mail isn't connected, the Dot asks which provider, the person signs in from a card in the chat, and the same run carries on. The token goes from the provider to serve's encrypted store and never through the chat or the model.
 tags: [dots, ag-ui, oauth, credentials, design]
-status: draft
+status: accepted
 ---
 
 # Connect an account from the chat
@@ -206,8 +206,10 @@ One real check is left for slice 5: connecting real Gmail, which needs a Google 
    - a real Gmail connection, checked by hand.
 6. **Another provider:** the add-a-connection card.
 
-## Open questions
+## Decisions on the open questions
 
-1. **Outlook's server:** which Microsoft 365 MCP server dots should declare for mail and calendar, and whether Microsoft's sign-in lets SwarmKit register itself. Slice 3 probes it; if there's no remote server, a local one (`stdio`) with a `stored` or OAuth token.
-2. **How long a connect can wait:** the inline wait and the park use the approval settings. A sign-in usually takes under a minute, so most connects never park. Is that the right default for connects, or should they have their own?
-3. **Scopes:** the card shows the scopes the provider will ask for. Some providers only say at login time; the card then says "the provider will show what it asks for".
+Decided 2026-12-19, on the recommendations below.
+
+1. **Outlook's server:** slice 3 probes the Microsoft 365 MCP servers for mail and calendar, and whether Microsoft's sign-in lets SwarmKit register itself. If there's no remote server, dots declares a local one (`stdio`) with a `stored` or OAuth token. If Microsoft needs a registered app, the operator registers it once (`POST /api/oauth/clients`) and the docs say how.
+2. **How long a connect waits:** the same settings as approvals. `approvals.inline_wait_seconds` (default 60 s) holds the call open, which covers most sign-ins; after that the run parks until someone answers. No separate setting until a real need shows up.
+3. **Scopes the provider only shows at sign-in:** the card says "the provider will show what it asks for", and lists the scopes when the workspace declares them.
