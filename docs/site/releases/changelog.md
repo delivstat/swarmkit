@@ -8,6 +8,7 @@ The earlier per-series notes ([v1.2](v1.2.md), [v1.1](v1.1.md)) carry hand-writt
 
 ## December 2026
 
+- **v1.293.0** (2026-12-20) — connect an account from the chat, a desktop when nothing fits
 - **v1.284.2** (2026-12-18) — ${VAR:-default} followed by more text keeps the text
 - **v1.284.1** (2026-12-18) — files in AG-UI chats reach the run; MCP servers scoped to the run; transport: http reaches streamable-HTTP servers
 - **v1.280.0** (2026-12-17) — desktop stacks: a desktop with the services it needs
