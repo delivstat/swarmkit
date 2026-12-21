@@ -137,7 +137,7 @@ A **Desktops** page in dots, and the same through the API and CLI (CLI ↔ porta
 
 Audit: `desktop.profile_proposed`, `desktop.profile_approved`, `desktop.profile_rejected`,
 `desktop.profile_built`, `desktop.profile_shared`, `desktop.profile_unshared`,
-`desktop.profile_deleted`, each with the id, content hash and the acting person, plus the
+`desktop.profile_deleted`, `desktop.profile_orphaned`, each with the id, content hash and the acting person, plus the
 existing `desktop.create` carrying the profile id and its creator.
 
 ## 3. `network: internet`
@@ -190,7 +190,7 @@ preferred when the task names its sites, and the agent is prompted to say why it
   - `DELETE /api/desktop-profiles/{id}` (owner only).
 - CLI: `swarmkit desktop profiles ls|show|share|unshare|rm`, the same calls.
 - Review items gain an `owner`; resolving an owned item checks the resolver is its owner.
-- Audit: the seven `desktop.profile_*` events.
+- Audit: the eight `desktop.profile_*` events.
 
 ## Slices
 
@@ -219,7 +219,8 @@ preferred when the task names its sites, and the agent is prompted to say why it
   version, the apt sources and the image digest.
 - **ownership:** another person can't list, show or create from a private profile; once shared
   they can, and their first create waits for *their* approval; unsharing removes it; only the
-  owner can share, unshare or delete.
+  owner can share, unshare or delete. Removing the owner keeps a shared profile usable by the
+  people it was shared with (marked "owner removed", not shareable), and deletes an unshared one.
 - **dots:** a browser flow: "open example.com and tell me its heading" → proposal card →
   approve → desktop panel shows Firefox on the page → answer, then a reuse with no new card; the
   Desktops page shows the profile with its packages and versions; share it with a second person,
@@ -243,8 +244,12 @@ Taken on review (#1272):
    holder of `approvals:resolve`.
 4. **A profile belongs to its creator** and is private until they share it; someone it's shared
    with approves their own first use.
-
-## Open questions
-
-1. **A deleted person's profiles.** When someone is removed from the workspace, are their profiles
-   deleted, or handed to whoever they were shared with?
+5. **A removed person's profiles stay with the people they were shared with.** When someone is
+   removed from the workspace:
+   - a profile they shared stays shared with the same people, marked "owner removed"; each of them
+     can keep creating desktops from it (approving their own first use, as before) and can remove
+     it from their own list;
+   - nobody can share it further or change it, and the last person it's shared with removing it
+     deletes it; an administrator can delete it outright;
+   - a profile they never shared is deleted with them.
+   `desktop.profile_orphaned` records which profiles were kept and for whom.
