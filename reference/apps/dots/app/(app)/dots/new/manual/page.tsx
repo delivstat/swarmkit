@@ -24,7 +24,7 @@ async function loadTopologies(): Promise<string[]> {
 export default async function NewDotPage(): Promise<React.ReactElement> {
 	const topologies = await loadTopologies();
 	return (
-		<main className="mx-auto max-w-screen-md px-6 py-10">
+		<main className="mx-auto w-full max-w-screen-md px-4 py-6 md:px-6 md:py-10">
 			<h1 className="text-2xl font-semibold tracking-tight">Add a Dot (manual)</h1>
 			<p className="mt-1 text-sm text-muted-foreground">
 				Fill in the fields and point the Dot at a topology that already exists in the SwarmKit

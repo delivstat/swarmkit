@@ -12,7 +12,7 @@ export default async function DotPage({
 	if (!dot) notFound();
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<header className="border-b border-border px-6 py-4">
+			<header className="border-b border-border px-4 py-3 md:px-6 md:py-4">
 				<h1 className="text-lg font-semibold">{dot.name}</h1>
 				<p className="text-sm text-muted-foreground">{dot.role}</p>
 			</header>

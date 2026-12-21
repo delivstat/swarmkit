@@ -139,6 +139,24 @@ Ask the Mail Dot "Check my Ledger Post mail". The desktop opens beside the chat;
 
 **Adding a provider.** The demo workspace offers `gmail` and `google-calendar` from the [skill catalogue](https://github.com/delivstat/swarmkit-skills) under `connections: addable`. When a person names one the workspace doesn't have, the Mail Dot shows an "Add …?" card with its server address; only an administrator (the owner) can add it, which writes its server, skills and credential and grants it to the Mail Dot. The run then goes on to the sign-in card.
 
+## On a phone, a tablet or a wide screen
+
+The layout works from a 390 px phone up:
+
+- **Phone (below 768 px):** the sidebar is a drawer behind the menu button at the top left. Following a link, pressing Escape or tapping outside it closes it.
+- **Tablet and up:** the sidebar sits beside the chat. The button at its top collapses it to an icon rail (each icon keeps its name as a tooltip); the choice is remembered in a cookie, so a reload keeps it.
+- **The desktop panel:** beside the chat from 1024 px up. Narrower, it's a sheet over the chat: a bar under the chat opens it, it opens by itself when a desktop approval arrives, and its close button goes back to the chat.
+
+`scripts/responsive-flow.mjs` checks all of it at 390, 820 and 1440 px: that no page scrolls sideways, the drawer, the rail and the desktop sheet. It replays a canned run into the Operator Dot, so it needs no runtime or desktop. `--shots <dir>` saves screenshots.
+
+```bash
+SESSION_SECRET=<the dev server's> APP_URL=http://127.0.0.1:3500 node scripts/responsive-flow.mjs
+```
+
+| Phone | Phone, menu open | Wide screen, collapsed |
+|---|---|---|
+| ![](docs/screenshots/responsive-phone-chat.png) | ![](docs/screenshots/responsive-phone-drawer.png) | ![](docs/screenshots/responsive-desktop-rail.png) |
+
 ## Structure
 
 ```
@@ -151,8 +169,9 @@ app/
     jobs/[id]/stop/    # proxy → POST /jobs/{id}/stop
   login/               # reused from reference/apps/dot
 components/
+  sidebar/app-shell    # the frame: phone drawer, collapsible rail (cookie: lib/sidebar-state.ts)
   sidebar/dots-list    # Dot picker
-  chat/dot-copilot-chat  # CopilotChat + the desktop panel beside it
+  chat/dot-copilot-chat  # CopilotChat + the desktop panel beside it (a sheet over it when narrow)
   chat/desktop-panel     # screen, filmstrip, approval cards, Stop
 lib/
   dots.config.ts       # app-local Dot declarations

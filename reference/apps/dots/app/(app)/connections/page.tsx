@@ -34,7 +34,7 @@ async function loadConnections(): Promise<Row[]> {
 export default async function ConnectionsPage(): Promise<React.ReactElement> {
 	const rows = await loadConnections();
 	return (
-		<main className="mx-auto max-w-screen-md px-6 py-10">
+		<main className="mx-auto w-full max-w-screen-md px-4 py-6 md:px-6 md:py-10">
 			<Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
 				← Dots
 			</Link>

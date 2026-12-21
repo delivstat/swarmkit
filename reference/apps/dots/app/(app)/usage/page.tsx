@@ -53,7 +53,7 @@ export default async function UsagePage(): Promise<React.ReactElement> {
 	const { summary, by_model = [] } = await loadUsage();
 	const total = summary ?? {};
 	return (
-		<main className="mx-auto max-w-screen-md px-6 py-10">
+		<main className="mx-auto w-full max-w-screen-md px-4 py-6 md:px-6 md:py-10">
 			<Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
 				← Dots
 			</Link>
@@ -75,7 +75,7 @@ export default async function UsagePage(): Promise<React.ReactElement> {
 					at a live <code>swarmkit serve</code> to see per-model breakdowns here.
 				</div>
 			) : (
-				<div className="mt-4 overflow-hidden rounded-lg border border-border">
+				<div className="mt-4 overflow-x-auto rounded-lg border border-border">
 					<table className="w-full text-sm">
 						<thead className="bg-muted/30 text-left text-xs uppercase tracking-wider text-muted-foreground">
 							<tr>
