@@ -10,11 +10,14 @@ import {
 	GitFork,
 	Mail,
 	Monitor,
+	PanelLeftClose,
+	PanelLeftOpen,
 	Plug,
 	Plus,
 	Reply,
 	Sparkles,
 	Sunrise,
+	X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -34,62 +37,148 @@ const UTILITY_LINKS: Array<{ href: string; label: string; icon: React.ElementTyp
 	{ href: "/usage", label: "Usage & cost", icon: ChartNoAxesColumn },
 ];
 
+const ICON_BUTTON =
+	"rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground";
+
+/** A row in the list. Collapsed to the rail, it's the icon alone, named by its tooltip. */
+function NavLink({
+	href,
+	label,
+	icon: Icon,
+	active,
+	collapsed,
+}: {
+	href: string;
+	label: string;
+	icon: React.ElementType;
+	active: boolean;
+	collapsed: boolean;
+}): React.ReactElement {
+	return (
+		<Link
+			href={href}
+			title={collapsed ? label : undefined}
+			aria-label={collapsed ? label : undefined}
+			aria-current={active ? "page" : undefined}
+			className={cn(
+				"flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+				collapsed && "justify-center px-0",
+				active
+					? "bg-accent text-accent-foreground"
+					: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+			)}
+		>
+			<Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+			{collapsed ? null : <span className="truncate">{label}</span>}
+		</Link>
+	);
+}
+
 export function DotsList({
 	dots,
 	spaces = [],
-}: { dots: Dot[]; spaces?: Space[] }): React.ReactElement {
+	collapsed = false,
+	onToggleCollapsed,
+	onClose,
+}: {
+	dots: Dot[];
+	spaces?: Space[];
+	collapsed?: boolean;
+	onToggleCollapsed?: () => void;
+	onClose?: () => void;
+}): React.ReactElement {
 	const pathname = usePathname();
 	return (
-		<nav className="flex h-full flex-col gap-1 p-3">
-			<div className="flex items-center justify-between px-2 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-				<span>Dots</span>
+		<nav
+			className={cn("flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3", collapsed && "px-2")}
+		>
+			<div
+				className={cn(
+					"flex items-center justify-between px-2 pb-1",
+					collapsed && "justify-center px-0",
+				)}
+			>
+				{collapsed ? null : <span className="text-sm font-semibold">dots</span>}
+				{onToggleCollapsed ? (
+					<button
+						type="button"
+						onClick={onToggleCollapsed}
+						aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+						title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+						className={cn(ICON_BUTTON, "hidden md:block")}
+					>
+						{collapsed ? (
+							<PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+						) : (
+							<PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+						)}
+					</button>
+				) : null}
+				{onClose ? (
+					<button
+						type="button"
+						onClick={onClose}
+						aria-label="Close menu"
+						className={cn(ICON_BUTTON, "md:hidden")}
+					>
+						<X className="h-4 w-4" aria-hidden="true" />
+					</button>
+				) : null}
+			</div>
+
+			<div
+				className={cn(
+					"flex items-center justify-between px-2 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground",
+					collapsed && "justify-center px-0 py-2",
+				)}
+			>
+				{collapsed ? null : <span>Dots</span>}
 				<Link
 					href="/dots/author"
 					aria-label="Add a coworker"
+					title="Add a coworker"
 					className={cn(
-						"rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground",
+						ICON_BUTTON,
 						pathname === "/dots/author" && "bg-accent text-accent-foreground",
 					)}
 				>
 					<Plus className="h-4 w-4" aria-hidden="true" />
 				</Link>
 			</div>
-			{dots.map((dot) => {
-				const Icon = ICONS[dot.icon] ?? Sunrise;
-				const href = `/dots/${dot.id}`;
-				const active = pathname === href;
-				return (
+			{dots.map((dot) => (
+				<NavLink
+					key={dot.id}
+					href={`/dots/${dot.id}`}
+					label={dot.name}
+					icon={ICONS[dot.icon] ?? Sunrise}
+					active={pathname === `/dots/${dot.id}`}
+					collapsed={collapsed}
+				/>
+			))}
+
+			<div
+				className={cn(
+					"mt-4 flex items-center justify-between px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground",
+					collapsed && "justify-center border-t border-border px-0 pt-3",
+				)}
+			>
+				{collapsed ? null : (
 					<Link
-						key={dot.id}
-						href={href}
+						href="/spaces"
 						className={cn(
-							"flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-							active
-								? "bg-accent text-accent-foreground"
-								: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+							"transition-colors hover:text-foreground",
+							pathname === "/spaces" && "text-accent-foreground",
 						)}
 					>
-						<Icon className="h-4 w-4" aria-hidden="true" />
-						<span>{dot.name}</span>
+						Spaces
 					</Link>
-				);
-			})}
-
-			<div className="mt-4 flex items-center justify-between px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-				<Link
-					href="/spaces"
-					className={cn(
-						"transition-colors hover:text-foreground",
-						pathname === "/spaces" && "text-accent-foreground",
-					)}
-				>
-					Spaces
-				</Link>
+				)}
 				<Link
 					href="/spaces/new"
 					aria-label="New Space"
+					title="New Space"
 					className={cn(
-						"rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground",
+						ICON_BUTTON,
 						pathname === "/spaces/new" && "bg-accent text-accent-foreground",
 					)}
 				>
@@ -97,48 +186,33 @@ export function DotsList({
 				</Link>
 			</div>
 			{spaces.length === 0 ? (
-				<p className="px-3 pb-2 text-xs text-muted-foreground">No Spaces yet.</p>
+				collapsed ? null : (
+					<p className="px-3 pb-2 text-xs text-muted-foreground">No Spaces yet.</p>
+				)
 			) : (
-				spaces.map((space) => {
-					const href = `/spaces/${space.id}`;
-					const active = pathname === href;
-					return (
-						<Link
-							key={space.id}
-							href={href}
-							className={cn(
-								"flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-								active
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-							)}
-						>
-							<Folder className="h-4 w-4" aria-hidden="true" />
-							<span className="truncate">{space.name}</span>
-						</Link>
-					);
-				})
+				spaces.map((space) => (
+					<NavLink
+						key={space.id}
+						href={`/spaces/${space.id}`}
+						label={space.name}
+						icon={Folder}
+						active={pathname === `/spaces/${space.id}`}
+						collapsed={collapsed}
+					/>
+				))
 			)}
 
 			<div className="mt-auto space-y-1 border-t border-border pt-3">
-				{UTILITY_LINKS.map(({ href, label, icon: Icon }) => {
-					const active = pathname === href;
-					return (
-						<Link
-							key={href}
-							href={href}
-							className={cn(
-								"flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-								active
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-							)}
-						>
-							<Icon className="h-4 w-4" aria-hidden="true" />
-							<span>{label}</span>
-						</Link>
-					);
-				})}
+				{UTILITY_LINKS.map(({ href, label, icon }) => (
+					<NavLink
+						key={href}
+						href={href}
+						label={label}
+						icon={icon}
+						active={pathname === href}
+						collapsed={collapsed}
+					/>
+				))}
 			</div>
 		</nav>
 	);

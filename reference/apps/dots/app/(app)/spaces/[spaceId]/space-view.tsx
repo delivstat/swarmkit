@@ -79,7 +79,7 @@ export function SpaceView({
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<header className="border-b border-border px-6 py-4">
+			<header className="border-b border-border px-4 py-3 md:px-6 md:py-4">
 				<div className="flex items-baseline justify-between">
 					<h1 className="text-lg font-semibold">{space.name}</h1>
 					<span className="text-xs text-muted-foreground">
@@ -91,9 +91,9 @@ export function SpaceView({
 				) : null}
 			</header>
 
-			<div className="flex min-h-0 flex-1">
+			<div className="flex min-h-0 flex-1 flex-col md:flex-row">
 				{/* Left: Activity + Artifacts/Approvals (artifacts/approvals wired as follow-ups). */}
-				<aside className="w-80 shrink-0 overflow-y-auto border-r border-border bg-muted/20 p-4">
+				<aside className="max-h-48 w-full shrink-0 overflow-y-auto border-b border-border bg-muted/20 p-4 md:max-h-none md:w-80 md:border-r md:border-b-0">
 					<h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 						Activity
 					</h2>

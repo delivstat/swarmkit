@@ -1,6 +1,7 @@
 "use client";
 
 import { type DesktopView, type Frame, clickPoint } from "@/lib/operator-feed";
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 // The desktop panel: opens beside the chat when a run's first screenshot arrives, so the person
@@ -172,6 +173,7 @@ export function DesktopPanel({
 	notice,
 	onAnswer,
 	onStop,
+	onClose,
 }: {
 	desktops: DesktopView[];
 	approvals: PanelApproval[];
@@ -180,6 +182,8 @@ export function DesktopPanel({
 	notice?: string;
 	onAnswer: (id: string, answer: ApprovalAnswer) => Promise<void>;
 	onStop?: () => void;
+	/** Below `lg` the panel is a sheet over the chat; this puts it away. */
+	onClose?: () => void;
 }): React.ReactElement {
 	const starting = approvals.some((a) => a.desktopId === "starting");
 	const ids = desktops.map((d) => d.id);
@@ -207,7 +211,7 @@ export function DesktopPanel({
 	const live = desktops.some((d) => !d.ended) || starting;
 	return (
 		<aside
-			className="flex min-h-0 w-full min-w-0 flex-col overflow-hidden border-l border-border bg-muted/10 lg:w-[55%] lg:flex-none"
+			className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-muted/10 lg:w-[55%] lg:flex-none lg:border-l lg:border-border"
 			data-testid="desktop-panel"
 		>
 			<header className="flex min-w-0 items-center gap-2 border-b border-border px-4 py-2">
@@ -243,6 +247,16 @@ export function DesktopPanel({
 						data-testid="stop-run"
 					>
 						Stop
+					</button>
+				) : null}
+				{onClose ? (
+					<button
+						type="button"
+						aria-label="Back to the chat"
+						onClick={onClose}
+						className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground lg:hidden"
+					>
+						<X className="h-4 w-4" aria-hidden="true" />
 					</button>
 				) : null}
 			</header>

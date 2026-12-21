@@ -14,6 +14,8 @@ import type { Dot } from "@/lib/dots.config";
 import { EMPTY_FEED, type OperatorFeed, desktopOfInterrupt, reduceFeed } from "@/lib/operator-feed";
 import { GuardedHttpAgent, type HeldMessage, type SecretGuard } from "@/lib/secret-guard";
 import { uploadToChat } from "@/lib/upload-to-chat";
+import { cn } from "@/lib/utils";
+import { Monitor } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type AddAnswer, AddCard } from "./add-card";
 import { type ConnectAnswer, ConnectCard, saveSecret } from "./connect-card";
@@ -244,6 +246,15 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 	const otherApprovals = approvals.filter((a) => !a.desktopId);
 	const showPanel = feed.desktops.length > 0 || desktopApprovals.length > 0;
 
+	// Below `lg` the desktop panel is a sheet over the chat: opened from a bar under the chat, and
+	// by itself when an approval for a desktop arrives, so it can't be missed.
+	const [sheetOpen, setSheetOpen] = useState(false);
+	const seenApprovals = useRef(0);
+	useEffect(() => {
+		if (desktopApprovals.length > seenApprovals.current) setSheetOpen(true);
+		seenApprovals.current = desktopApprovals.length;
+	}, [desktopApprovals.length]);
+
 	return (
 		<CopilotKitProvider
 			key={dot.id}
@@ -277,6 +288,24 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 							}}
 						/>
 					</div>
+					{showPanel ? (
+						<button
+							type="button"
+							data-testid="desktop-sheet-open"
+							onClick={() => setSheetOpen(true)}
+							className="flex items-center gap-2 border-t border-border px-4 py-2 text-left text-sm lg:hidden"
+						>
+							<Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
+							<span className="font-medium">Desktop</span>
+							<span className="min-w-0 truncate text-muted-foreground">
+								{desktopApprovals.length > 0
+									? "an approval is waiting"
+									: feed.running
+										? "working"
+										: "view the screen"}
+							</span>
+						</button>
+					) : null}
 					{notice && !showPanel ? (
 						<output className="block border-t border-border px-4 py-2 text-muted-foreground text-sm">
 							{notice}
@@ -338,14 +367,25 @@ export function DotCopilotChat({ dot }: { dot: Dot }): React.ReactElement {
 					) : null}
 				</div>
 				{showPanel ? (
-					<DesktopPanel
-						desktops={feed.desktops}
-						approvals={desktopApprovals}
-						running={feed.running}
-						notice={notice}
-						onAnswer={answer}
-						onStop={feed.jobId ? () => void stop() : undefined}
-					/>
+					// From `lg` up `contents` drops this wrapper and the panel sits beside the chat.
+					<div
+						data-testid="desktop-sheet"
+						data-open={sheetOpen ? "true" : "false"}
+						className={cn(
+							"lg:contents",
+							sheetOpen ? "fixed inset-0 z-50 flex flex-col bg-background" : "hidden",
+						)}
+					>
+						<DesktopPanel
+							desktops={feed.desktops}
+							approvals={desktopApprovals}
+							running={feed.running}
+							notice={notice}
+							onAnswer={answer}
+							onStop={feed.jobId ? () => void stop() : undefined}
+							onClose={() => setSheetOpen(false)}
+						/>
+					</div>
 				) : null}
 			</div>
 		</CopilotKitProvider>
