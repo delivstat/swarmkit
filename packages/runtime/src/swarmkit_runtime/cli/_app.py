@@ -26,6 +26,11 @@ memory_app = typer.Typer(help="Governed memory — search, inspect history, reso
 storage_app = typer.Typer(help="Storage — show where data lives, migrate sqlite to postgres.")
 eval_runs_app = typer.Typer(help="Eval runs — list, show, stop and resume runs of `swarmkit eval`.")
 artifacts_app = typer.Typer(help="Artifacts — list and fetch run outputs by correlation id.")
+desktop_app = typer.Typer(help="Disposable desktops.")
+desktop_profiles_app = typer.Typer(
+    help="Desktop profiles agents designed: list, show, delete, and remove a person who left."
+)
+desktop_app.add_typer(desktop_profiles_app, name="profiles")
 skill_app = typer.Typer(
     help="Skills — find, add, import, check and remove (the catalogue + SKILL.md)."
 )
@@ -42,6 +47,7 @@ app.add_typer(trust_app, name="trust")
 app.add_typer(memory_app, name="memory")
 app.add_typer(artifacts_app, name="artifacts")
 app.add_typer(skill_app, name="skill")
+app.add_typer(desktop_app, name="desktop")
 
 
 def deprecated_alias(old: str, new: str, command: Any) -> None:

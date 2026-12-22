@@ -135,6 +135,10 @@ demo-desktop-internet:
 demo-desktop-agent-profile:
     uv run python packages/runtime/demos/desktop_agent_profile.py
 
+# Two people over real serve: a design private until shared, kept for bob when alice leaves (#1271).
+demo-desktop-profile-sharing:
+    uv run python packages/runtime/demos/desktop_profile_sharing.py
+
 # A desktop that comes up with an operator-written compose stack (#1183). Docker.
 demo-desktop-stack:
     uv run python packages/runtime/demos/desktop_stack.py

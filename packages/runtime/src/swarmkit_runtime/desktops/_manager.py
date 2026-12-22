@@ -280,6 +280,8 @@ class DesktopManager:
                 status = (
                     "approved by you" if stored.approved_for(person) else "waits for your approval"
                 )
+                if agent_profiles.role(stored, person) == "shared":
+                    status = f"shared by {stored.owner}; {status}"
                 lines.append(
                     f"{self._profile_of(stored).summary()} [designed by an agent; {status}]"
                 )
@@ -397,7 +399,11 @@ class DesktopManager:
             if stored_profile is not None and desktop.agent_profile is not None:
                 built = desktop.agent_profile.get("built")
                 desktop.agent_profile["first_use"] = agent_profiles.record_use(
-                    stored_profile, person, built if isinstance(built, dict) else None
+                    stored_profile,
+                    person,
+                    built if isinstance(built, dict) else None,
+                    run_id=run_id,
+                    desktop_id=desktop_id,
                 )
         self.ensure_reaper()
         return desktop

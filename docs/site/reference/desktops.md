@@ -205,6 +205,36 @@ package's installed version, the apt sources and the image.
 `desktop_profiles` and can't show or create from it. A changed design is a new design and a new
 approval; a stored design edited on disk is refused. Designs don't expire.
 
+### Sharing a design
+
+The owner can share a design with named people or everyone in the workspace, and unshare it:
+
+- someone it's shared with sees it marked "shared by <owner>" and can create desktops from it.
+  **Their first create waits for their own approval**, as the owner's did: the person creating the
+  desktop is always the one who approves it;
+- they can't change it, share it on or delete it; they can remove it from their own list;
+- a running desktop stays with the run that created it. Sharing is about the design.
+
+**When a person leaves**, an administrator says so (SwarmKit can't see someone leave the identity
+provider): `swarmkit desktop profiles remove-person <who>` or
+`POST /api/desktop-profiles/people/{person}/remove`.
+
+- Designs they shared stay with the people they were shared with, marked "owner removed". Those
+  people keep using them (approving their own first use); nobody can share them further. When the
+  last of them removes it, it's deleted. One shared with everyone stays until an administrator
+  deletes it.
+- Designs they never shared are deleted.
+- They're taken off everyone else's sharing lists.
+
+| Where | List | Show | Share / unshare | Delete | Remove a person |
+|---|---|---|---|---|---|
+| HTTP (as the caller) | `GET /api/desktop-profiles?scope=mine\|shared\|all` | `GET /api/desktop-profiles/{id}` | `POST …/{id}/share` `{"people": [...]}` or `{"everyone": true}`; `DELETE …/{id}/share/{person or *}` | `DELETE /api/desktop-profiles/{id}` (owner; someone it's shared with leaves it; an administrator deletes anyone's) | `POST /api/desktop-profiles/people/{person}/remove` (admin) |
+| CLI (the administrator, on the workspace) | `swarmkit desktop profiles ls [--owner] [--json]` | `… show <id>` | not in the CLI: sharing is the owner's own act, done as them through serve | `… rm <id>` | `… remove-person <who>` |
+
+The CLI has only the OS user as an identity, and whoever is at that prompt can read the
+workspace's files anyway, so its commands are the administrator's. A design's page in dots (the
+Desktops page) uses the HTTP routes.
+
 **What a design may hold:** `name`, `description`, `packages`, `start` (argv lists), `network`,
 `allow` (only with `allowlist`), `limits`, `approve`, `base`, `secrets`. No `files`, stacks or
 mounts: nothing that reads the workspace.
@@ -374,6 +404,9 @@ masks it.
 | `desktop.profile_approved` | a person's first create from a design, which they approved |
 | `desktop.profile_built` | each package's name, installed version and summary; the apt sources; the image |
 | `desktop.profile_rejected` | a person refused to create a desktop from a design |
+| `desktop.profile_shared`, `desktop.profile_unshared` | the design, who was added or removed, and who did it |
+| `desktop.profile_deleted` | the design, who deleted it, and whether as an administrator |
+| `desktop.profile_orphaned` | the person removed: which of their designs were kept and for whom, which were deleted, which they were taken off |
 
 ## Errors and what to do
 

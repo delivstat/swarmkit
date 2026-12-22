@@ -6,8 +6,13 @@ refused reported at once, and stored content-addressed under
 ``.swarmkit/desktop-profiles/<sha16>/``. Its id, ``agent:<name>@<sha16>``, is what
 ``desktop_create(profile=…)`` takes.
 
-- **Owned.** A profile belongs to the person the proposing run acted for (its ``owner``). Only
-  they see it and can create from it (sharing is a later slice).
+- **Owned, private until shared.** A profile belongs to the person the proposing run acted for
+  (its ``owner``). Only they see it, until they share it with named people or everyone. People it's
+  shared with can create from it (approving their own first use) but can't change, share on or
+  delete it; they can remove it from their own list.
+- **A removed owner's shared profiles stay** with the people they were shared with, marked
+  "owner removed": nobody can share them further, and the last such person removing it deletes
+  it. An unshared profile is deleted with its owner (``remove_person``).
 - **Approved per person.** The first create by a person waits for *that person's* approval; once
   it has run for them, their later creates follow the profile's own ``approve:`` list.
 - **Content-addressed.** The hash covers the normalised proposal and its owner. A changed
@@ -22,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -48,6 +54,19 @@ class AgentProfileError(ValueError):
     """A proposal or id the server won't accept, with every reason."""
 
 
+class ProfileAccessError(AgentProfileError):
+    """The person may not do this: ``status`` 404 when they can't see the profile at all (so its
+    existence isn't disclosed), 403 when they can see it but the action is its owner's."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+#: How many uses a profile remembers for its page (who, when, which run, which desktop).
+_MAX_USES = 100
+
+
 @dataclass(frozen=True)
 class StoredProfile:
     id: str
@@ -62,6 +81,13 @@ class StoredProfile:
     folder: Path
     approved_by: dict[str, int] = field(default_factory=dict)
     built: dict[str, Any] = field(default_factory=dict)
+    shared_with: tuple[str, ...] = ()
+    everyone: bool = False
+    #: Its owner was removed from the workspace; it stays with the people it was shared with.
+    owner_removed: bool = False
+    #: People it's shared with who removed it from their own list.
+    left_by: tuple[str, ...] = ()
+    uses: tuple[dict[str, Any], ...] = ()
 
     def approved_for(self, person: str) -> bool:
         return person in self.approved_by
@@ -252,6 +278,7 @@ def load(workspace_root: Path, profile_id: str) -> StoredProfile:
     state = _state(folder)
     approved = state.get("approved_by")
     built = state.get("built")
+    uses = state.get("uses")
     return StoredProfile(
         id=profile_id,
         name=name,
@@ -265,42 +292,184 @@ def load(workspace_root: Path, profile_id: str) -> StoredProfile:
         if isinstance(approved, dict)
         else {},
         built=built if isinstance(built, dict) else {},
+        shared_with=tuple(str(p) for p in state.get("shared_with") or ()),
+        everyone=bool(state.get("everyone")),
+        owner_removed=bool(state.get("owner_removed")),
+        left_by=tuple(str(p) for p in state.get("left_by") or ()),
+        uses=tuple(u for u in uses if isinstance(u, dict)) if isinstance(uses, list) else (),
     )
 
 
-def record_use(stored: StoredProfile, person: str, built: Mapping[str, Any] | None) -> bool:
+def record_use(
+    stored: StoredProfile,
+    person: str,
+    built: Mapping[str, Any] | None,
+    *,
+    run_id: str = "",
+    desktop_id: str = "",
+) -> bool:
     """A desktop was created from it for ``person``: their first use is their approval (the
     create only ran because they approved it). Returns whether this was their first use."""
     state = _state(stored.folder)
     approved = state.setdefault("approved_by", {})
     first = person not in approved
+    now = int(time.time())
     if first:
-        approved[person] = int(time.time())
+        approved[person] = now
     if built:
         state["built"] = dict(built)
+    uses = [u for u in state.get("uses") or () if isinstance(u, dict)]
+    uses.append({"person": person, "at": now, "run_id": run_id, "desktop_id": desktop_id})
+    state["uses"] = uses[-_MAX_USES:]
     _write_state(stored.folder, state)
     return first
 
 
+def role(stored: StoredProfile, person: str) -> str:
+    """``owner``, ``shared`` (it's shared with them) or "" (they can't see it)."""
+    if not person:
+        return ""
+    if person == stored.owner:
+        return "" if stored.owner_removed else "owner"
+    if person in stored.left_by:
+        return ""
+    return "shared" if stored.everyone or person in stored.shared_with else ""
+
+
 def visible_to(stored: StoredProfile, person: str) -> bool:
-    """Who may see and use it: only its owner, for now (sharing is agent-designed-desktops §2)."""
-    return stored.owner == person
+    """Whether the person may see it and create desktops from it."""
+    return bool(role(stored, person))
 
 
-def listed(workspace_root: Path, person: str) -> list[StoredProfile]:
-    """The person's own agent profiles, newest first. Unreadable or altered ones are skipped."""
+def all_profiles(workspace_root: Path) -> list[StoredProfile]:
+    """Every readable profile, newest first. Unreadable or altered ones are skipped."""
     root = _root(workspace_root)
     out: list[StoredProfile] = []
     for meta_file in root.glob("*/profile.json") if root.is_dir() else ():
-        meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        ref = f"{AGENT_PREFIX}{meta.get('name')}@{meta_file.parent.name}"
         try:
-            stored = load(workspace_root, ref)
-        except AgentProfileError:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            out.append(
+                load(workspace_root, f"{AGENT_PREFIX}{meta.get('name')}@{meta_file.parent.name}")
+            )
+        except (AgentProfileError, json.JSONDecodeError, OSError):
             continue
-        if visible_to(stored, person):
-            out.append(stored)
     return sorted(out, key=lambda s: s.proposed_at, reverse=True)
+
+
+def listed(workspace_root: Path, person: str, scope: str = "all") -> list[StoredProfile]:
+    """The profiles the person sees: ``mine``, ``shared`` (with them) or ``all`` of those."""
+    wanted = {"mine": {"owner"}, "shared": {"shared"}}.get(scope, {"owner", "shared"})
+    return [s for s in all_profiles(workspace_root) if role(s, person) in wanted]
+
+
+def visible(workspace_root: Path, profile_id: str, person: str) -> StoredProfile:
+    """The profile, if the person may see it; a 404-shaped refusal otherwise (never saying
+    whether a profile they can't see exists)."""
+    try:
+        stored = load(workspace_root, profile_id)
+    except AgentProfileError as exc:
+        raise ProfileAccessError(str(exc), 404) from exc
+    if not visible_to(stored, person):
+        raise ProfileAccessError(f"no desktop profile {profile_id!r} of yours", 404)
+    return stored
+
+
+def _owned(workspace_root: Path, profile_id: str, person: str, action: str) -> StoredProfile:
+    stored = visible(workspace_root, profile_id, person)
+    if role(stored, person) != "owner":
+        whose = "its owner was removed" if stored.owner_removed else f"it's {stored.owner}'s"
+        raise ProfileAccessError(f"only its owner can {action} {profile_id}; {whose}", 403)
+    return stored
+
+
+def share(
+    workspace_root: Path,
+    profile_id: str,
+    actor: str,
+    *,
+    people: Sequence[str] = (),
+    everyone: bool = False,
+) -> dict[str, Any]:
+    """The owner shares it with named people, or everyone. Returns what changed."""
+    stored = _owned(workspace_root, profile_id, actor, "share")
+    names = [str(p).strip() for p in people]
+    if not everyone and not any(names):
+        raise AgentProfileError("name the people to share it with, or share it with everyone")
+    if any(not n for n in names):
+        raise AgentProfileError("a person to share with can't be empty")
+    added = sorted({n for n in names if n != actor} - set(stored.shared_with))
+    state = _state(stored.folder)
+    state["shared_with"] = sorted({*stored.shared_with, *added})
+    state["left_by"] = [p for p in stored.left_by if p not in names and not everyone]
+    if everyone:
+        state["everyone"] = True
+    _write_state(stored.folder, state)
+    return {"added": added, "everyone": bool(state.get("everyone"))}
+
+
+def unshare(workspace_root: Path, profile_id: str, actor: str, person: str) -> bool:
+    """The owner stops sharing it with one person, or with everyone (``person`` is ``*``).
+    Returns whether anything changed. Their running desktops aren't touched."""
+    stored = _owned(workspace_root, profile_id, actor, "unshare")
+    state = _state(stored.folder)
+    if person == "*":
+        changed = stored.everyone
+        state["everyone"] = False
+    else:
+        changed = person in stored.shared_with
+        state["shared_with"] = [p for p in stored.shared_with if p != person]
+    _write_state(stored.folder, state)
+    return changed
+
+
+def remove(workspace_root: Path, profile_id: str, actor: str, *, admin: bool = False) -> str:
+    """``deleted`` when its owner (or an administrator) deletes it, or when the last person a
+    removed owner's profile was shared with removes it; ``left`` when someone it's shared with
+    removes it from their own list."""
+    if admin:
+        try:
+            stored = load(workspace_root, profile_id)
+        except AgentProfileError as exc:
+            raise ProfileAccessError(str(exc), 404) from exc
+    else:
+        stored = visible(workspace_root, profile_id, actor)
+    if admin or role(stored, actor) == "owner":
+        shutil.rmtree(stored.folder, ignore_errors=True)
+        return "deleted"
+    left = {*stored.left_by, actor}
+    if stored.owner_removed and not stored.everyone and set(stored.shared_with) <= left:
+        shutil.rmtree(stored.folder, ignore_errors=True)
+        return "deleted"
+    state = _state(stored.folder)
+    state["left_by"] = sorted(left)
+    _write_state(stored.folder, state)
+    return "left"
+
+
+def remove_person(workspace_root: Path, person: str) -> dict[str, Any]:
+    """Someone left the workspace (an administrator's action): their shared profiles stay with the
+    people they were shared with, marked "owner removed"; their unshared ones are deleted; they're
+    taken off everyone else's sharing lists."""
+    kept: dict[str, list[str]] = {}
+    deleted: list[str] = []
+    unshared_from: list[str] = []
+    for stored in all_profiles(workspace_root):
+        state = _state(stored.folder)
+        if stored.owner == person and not stored.owner_removed:
+            remaining = [p for p in stored.shared_with if p not in stored.left_by]
+            if stored.everyone or remaining:
+                state["owner_removed"] = True
+                _write_state(stored.folder, state)
+                kept[stored.id] = ["everyone"] if stored.everyone else remaining
+            else:
+                shutil.rmtree(stored.folder, ignore_errors=True)
+                deleted.append(stored.id)
+        elif person in stored.shared_with or person in stored.left_by:
+            state["shared_with"] = [p for p in stored.shared_with if p != person]
+            state["left_by"] = [p for p in stored.left_by if p != person]
+            _write_state(stored.folder, state)
+            unshared_from.append(stored.id)
+    return {"kept": kept, "deleted": deleted, "unshared_from": unshared_from}
 
 
 def _network_words(proposal: Mapping[str, Any]) -> str:
@@ -335,6 +504,7 @@ def show(stored: StoredProfile, *, person: str = "") -> str:
     if p.get("secrets"):
         lines.append(f"may type these stored passwords: {', '.join(p['secrets'])}")
     lines += [f"note: {n}" for n in stored.notes]
+    lines.append(f"sharing: {_sharing_words(stored, person)}")
     if person:
         state = "approved by you" if stored.approved_for(person) else "not yet approved by you"
         lines.append(f"status: {state}")
@@ -347,7 +517,18 @@ def show(stored: StoredProfile, *, person: str = "") -> str:
     return "\n".join(lines)
 
 
-def summary(stored: StoredProfile) -> dict[str, Any]:
+def _sharing_words(stored: StoredProfile, person: str) -> str:
+    if stored.owner_removed:
+        people = "everyone" if stored.everyone else ", ".join(stored.shared_with)
+        return f"its owner, {stored.owner}, was removed; it stays shared with {people}"
+    if person and role(stored, person) == "shared":
+        return f"shared with you by {stored.owner}"
+    if stored.everyone:
+        return "shared with everyone in this workspace"
+    return f"shared with {', '.join(stored.shared_with)}" if stored.shared_with else "private"
+
+
+def summary(stored: StoredProfile, person: str = "") -> dict[str, Any]:
     """The machine-readable view (``desktop_profiles``, the HTTP API)."""
     p = stored.proposal
     return {
@@ -362,4 +543,15 @@ def summary(stored: StoredProfile) -> dict[str, Any]:
         "approved_by": sorted(stored.approved_by),
         "built": stored.built,
         "proposed_at": stored.proposed_at,
+        "role": role(stored, person) if person else "",
+        "approved_by_you": stored.approved_for(person) if person else False,
+        "shared_with": list(stored.shared_with),
+        "everyone": stored.everyone,
+        "owner_removed": stored.owner_removed,
+        "sharing": _sharing_words(stored, person),
+        "limits": p.get("limits") or {},
+        "approve": p.get("approve") or [],
+        "start": p.get("start") or [],
+        "uses": list(stored.uses),
+        "card": show(stored, person=person),
     }
