@@ -153,6 +153,78 @@ class Defaults(BaseModel):
     )
 
 
+class Base(RootModel[str]):
+    root: str = Field(..., min_length=1)
+
+
+class NetworkEnum(StrEnum):
+    deny = "deny"
+    allowlist = "allowlist"
+    internet = "internet"
+    host = "host"
+
+
+class Limits(BaseModel):
+    """
+    Maxima. A proposal's own limits above these are lowered to them, and it's told.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    cpus: float | None = Field(2, gt=0.0, le=16.0)
+    memory_mb: int | None = Field(4096, ge=256, le=32768)
+    ttl_seconds: int | None = Field(3600, ge=60, le=86400)
+
+
+class ApproveAtLeastEnum(StrEnum):
+    click = "click"
+    type = "type"
+    key = "key"
+    scroll = "scroll"
+    destroy = "destroy"
+
+
+class Secret(RootModel[str]):
+    root: str = Field(..., min_length=1)
+
+
+class Authoring1(BaseModel):
+    """
+    Lets agents propose their own desktop profiles with desktop_profile_propose, within these limits (design/details/agent-designed-desktops.md §1). Packages aren't limited: every one is listed on the approval card and audited with its installed version. Creating a desktop from an agent's profile waits for the person the run acts for the first time they use it, and only that person can approve it. Unset: agents can't propose profiles.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    bases: list[Base] | None = Field(
+        ["debian:bookworm-slim"],
+        description="The only base images an agent's profile may use (Debian or Ubuntu: the desktop layer is installed with apt).",
+        min_length=1,
+        validate_default=True,
+    )
+    network: list[NetworkEnum] | None = Field(
+        ["deny", "allowlist", "internet"],
+        description="The network modes an agent's profile may choose. `host` is never allowed unless listed here.",
+        min_length=1,
+    )
+    limits: Limits | None = Field(
+        None,
+        description="Maxima. A proposal's own limits above these are lowered to them, and it's told.",
+    )
+    approve_at_least: list[ApproveAtLeastEnum] | None = Field(
+        ["type"],
+        description="Actions that always wait for a person on an agent profile's desktops, whatever it asks for. Creating one is handled separately: it always waits the first time each person uses the profile.",
+    )
+    secrets: list[Secret] | None = Field(
+        [],
+        description="Credentials (ids in `credentials`) an agent's profile may list for desktop_type_secret.",
+        validate_default=True,
+    )
+
+
 class Gates(BaseModel):
     """
     How the runtime behaves when a gate is satisfied. See design/details/extracting-the-channels.md.
@@ -236,7 +308,7 @@ class PolicyLanguage(StrEnum):
     cedar = "cedar"
 
 
-class Limits(BaseModel):
+class Limits1(BaseModel):
     """
     Circuit breaker thresholds. Prevents runaway execution and cost overruns.
     """
@@ -1560,7 +1632,7 @@ class Screen(BaseModel):
     height: int | None = Field(800, ge=480, le=2160)
 
 
-class Limits1(BaseModel):
+class Limits2(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1713,7 +1785,7 @@ class DesktopProfile(BaseModel):
         description="Programs started when the desktop starts, each an argv: [[mousepad]]. Never a shell.",
     )
     screen: Screen | None = None
-    limits: Limits1 | None = None
+    limits: Limits2 | None = None
     approve: list[ApproveEnum] | None = Field(
         None,
         description="Actions on desktops of this profile that wait for a person's approval, like `permission: strict` for those tools only: `create` for desktop_create with this profile, the rest for calls to a desktop of it. Raises a call to strict; never lowers the server's own tier. Unset, a profile whose network isn't `deny` defaults to [create]; set it (even to []) to choose. See design/details/resumable-approvals.md §6.",
@@ -1785,7 +1857,7 @@ class Connections(BaseModel):
 
 class Desktops(BaseModel):
     """
-    Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.
+    Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here. With `authoring`, agents may also propose their own profiles within its limits (design/details/agent-designed-desktops.md).
     """
 
     model_config = ConfigDict(
@@ -1799,7 +1871,18 @@ class Desktops(BaseModel):
         le=20,
         title="Max concurrent",
     )
-    profiles: list[DesktopProfile] = Field(..., min_length=1, title="Profiles")
+    profiles: list[DesktopProfile] | None = Field(
+        [],
+        description="Profiles written here. May be empty when `authoring` lets agents propose them.",
+        min_length=0,
+        title="Profiles",
+        validate_default=True,
+    )
+    authoring: Authoring1 | None = Field(
+        None,
+        description="Lets agents propose their own desktop profiles with desktop_profile_propose, within these limits (design/details/agent-designed-desktops.md §1). Packages aren't limited: every one is listed on the approval card and audited with its installed version. Creating a desktop from an agent's profile waits for the person the run acts for the first time they use it, and only that person can approve it. Unset: agents can't propose profiles.",
+        title="Authoring",
+    )
 
 
 class Governance(BaseModel):
@@ -1814,7 +1897,7 @@ class Governance(BaseModel):
         None, description="§21 open question — default yaml for v1.0."
     )
     config: dict[str, Any] | None = None
-    limits: Limits | None = Field(
+    limits: Limits1 | None = Field(
         None,
         description="Circuit breaker thresholds. Prevents runaway execution and cost overruns.",
     )
@@ -2053,7 +2136,7 @@ class SwarmKitWorkspace(BaseModel):
     )
     desktops: Desktops | None = Field(
         None,
-        description="Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.",
+        description="Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here. With `authoring`, agents may also propose their own profiles within its limits (design/details/agent-designed-desktops.md).",
         title="Desktops",
     )
     events: list[EventSink] | None = Field(

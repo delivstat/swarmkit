@@ -100,10 +100,26 @@ class DesktopProfile:
 
 
 @dataclass(frozen=True)
+class AuthoringCeiling:
+    """What agents may propose (agent-designed-desktops.md §1): ``desktops.authoring``."""
+
+    bases: tuple[str, ...] = (DEFAULT_BASE,)
+    network: frozenset[str] = frozenset({"deny", "allowlist", "internet"})
+    cpus: float = 2.0
+    memory_mb: int = 4096
+    ttl_seconds: int = 3600
+    #: Actions that always wait on an agent profile's desktops, besides its first create.
+    approve_at_least: frozenset[str] = frozenset({"type"})
+    secrets: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class DesktopsConfig:
     workspace_root: Path
     max_concurrent: int
     profiles: dict[str, DesktopProfile]
+    #: None: agents can't propose profiles (today's behaviour).
+    authoring: AuthoringCeiling | None = None
 
 
 def _stack_ref(root: Path, raw: dict[str, Any]) -> StackRef:
@@ -198,8 +214,13 @@ def load_desktops_config(workspace_root: Path | str) -> DesktopsConfig:
     block = data.get("desktops")
     if not block:
         raise DesktopsConfigError(f"{path} declares no desktops: add a `desktops:` block")
-    profiles = {p["id"]: _profile(root, p) for p in block["profiles"]}
-    if len(profiles) != len(block["profiles"]):
+    written = block.get("profiles") or []
+    if not written and not block.get("authoring"):
+        raise DesktopsConfigError(
+            f"{path}: `desktops` has no profiles and no `authoring`, so no desktop can be made"
+        )
+    profiles = {p["id"]: _profile(root, p) for p in written}
+    if len(profiles) != len(written):
         raise DesktopsConfigError(f"{path}: two desktop profiles share an id")
     declared = set((data.get("credentials") or {}).keys())
     for profile in profiles.values():
@@ -208,6 +229,12 @@ def load_desktops_config(workspace_root: Path | str) -> DesktopsConfig:
                 f"desktop profile {profile.id!r} lists secrets the workspace doesn't declare in "
                 f"credentials: {', '.join(unknown)}"
             )
+    authoring = _authoring(block.get("authoring"))
+    if authoring and (unknown := sorted(authoring.secrets - declared)):
+        raise DesktopsConfigError(
+            "desktops.authoring lists secrets the workspace doesn't declare in credentials: "
+            + ", ".join(unknown)
+        )
     fallback = (data.get("connections") or {}).get("desktop")
     if fallback and fallback not in profiles:
         raise DesktopsConfigError(
@@ -217,4 +244,26 @@ def load_desktops_config(workspace_root: Path | str) -> DesktopsConfig:
         workspace_root=root,
         max_concurrent=int(block.get("max_concurrent", 2)),
         profiles=profiles,
+        authoring=authoring,
     )
+
+
+def _authoring(raw: dict[str, Any] | None) -> AuthoringCeiling | None:
+    if raw is None:
+        return None
+    limits = raw.get("limits") or {}
+    return AuthoringCeiling(
+        bases=tuple(raw.get("bases") or (DEFAULT_BASE,)),
+        network=frozenset(raw.get("network") or ("deny", "allowlist", "internet")),
+        cpus=float(limits.get("cpus", 2)),
+        memory_mb=int(limits.get("memory_mb", 4096)),
+        ttl_seconds=int(limits.get("ttl_seconds", 3600)),
+        approve_at_least=frozenset(raw.get("approve_at_least", ("type",))),
+        secrets=frozenset(str(c) for c in raw.get("secrets") or ()),
+    )
+
+
+def profile_from_proposal(root: Path, raw: dict[str, Any]) -> DesktopProfile:
+    """A profile from an agent's proposal, built by the same rules as a written one. The
+    proposal has no ``files``, ``stack`` or ``stacks``: nothing that reads the workspace."""
+    return _profile(root, raw)

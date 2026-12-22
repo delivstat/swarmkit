@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from swarmkit_runtime.credentials._service import has_token
 from swarmkit_runtime.governance import AuditEvent
 from swarmkit_runtime.governance._approval import ApprovalPolicy, GateStatus, evaluate
-from swarmkit_runtime.mcp._approvals import is_add_item, is_connect_item
+from swarmkit_runtime.mcp._approvals import is_add_item, is_connect_item, owner_only_refusal
 from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 from swarmkit_runtime.review._multiparty import collect_resolutions, membership_error
 from swarmkit_runtime.server._helpers import _asserted_actor, _get_runtime
@@ -470,6 +470,8 @@ async def answer_review_item(
     """
     if is_connect_item(item):
         _check_connect_answer(request, item, action)
+    if refusal := owner_only_refusal(item, _resolver(request, item.id)):
+        raise HTTPException(status_code=403, detail=refusal)
     if action == "request_changes":
         _not_a_role_task(item, "request changes on")
         if not comment.strip():

@@ -56,7 +56,7 @@ desktops:
       cpus: 2
       memory_mb: 4096
       ttl_seconds: 3600
-    approve_at_least: [create, type]      # always in a proposal's approve list, whatever it asks
+    approve_at_least: [type]              # always in a proposal's approve list, whatever it asks
     secrets: []                           # credentials an agent profile may name for desktop_type_secret
     agent_stacks: { images: [], build: false }   # passed through: what its stacks may run
   profiles: [...]                         # written profiles, unchanged
@@ -66,8 +66,10 @@ Unset, agents can't propose profiles at all: today's behaviour. **Packages aren'
 proposal may install any apt package. Instead every package is shown to the person before the
 desktop exists and audited with its installed version (§2). **`host` can't be granted to an
 agent profile** unless the operator lists it, and even then creating one is approved every time.
-A proposal can never remove `create` from approvals, whatever the ceiling says: an agent-designed
-desktop always waits for a person before it exists.
+Creating a desktop isn't in `approve_at_least`: it's handled by its own rule, which the ceiling
+can't change. The first create from a design by each person waits for that person (§2); after
+that, the design's `approve:` list applies. As built, `approve_at_least` takes `click`, `type`,
+`key`, `scroll` and `destroy`.
 
 ## 2. Proposing, approving, owning, sharing
 
@@ -164,7 +166,7 @@ preferred when the task names its sites, and the agent is prompted to say why it
   Its prompt: work out the desktop the task needs, propose the narrowest one, explain it in a
   sentence, then do the task step by step.
 - **Workspace:** the `desktops` MCP server (`swarmkit desktop-server`), `desktops.authoring` with Debian, any packages,
-  `[deny, allowlist, internet]`, 2 CPUs / 4 GB / 1 hour, `approve_at_least: [create, type]`.
+  `[deny, allowlist, internet]`, 2 CPUs / 4 GB / 1 hour, `approve_at_least: [type]`.
   No written profiles needed.
 - **serve can start containers.** An opt-in `docker-compose.desktops.yml` override:
   - mounts `/var/run/docker.sock` and adds the docker CLI to serve's image (root-equivalent on the

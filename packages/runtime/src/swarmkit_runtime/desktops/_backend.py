@@ -222,6 +222,33 @@ class ContainerBackend:
             await self._ok("build", "-q", "-t", tag, tmp, timeout=1800)
         return tag
 
+    async def inventory(self, image: str, packages: tuple[str, ...]) -> dict[str, object]:
+        """What an image has installed, for the audit (agent-designed-desktops.md §2): each listed
+        package's version and summary, the apt sources it came from, and the image's id."""
+        fmt = "${Package}\t${Version}\t${binary:Summary}\n"
+        listed: list[dict[str, str]] = []
+        if packages:
+            out = await self._ok(
+                "run", "--rm", "--network", "none", "--entrypoint", "dpkg-query", image,
+                "-W", f"-f={fmt}", *packages,
+            )  # fmt: skip
+            for line in out.decode(errors="replace").splitlines():
+                name, _, rest = line.partition("\t")
+                version, _, summary = rest.partition("\t")
+                listed.append({"name": name, "version": version, "summary": summary})
+        sources = await self._ok(
+            "run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c",
+            "cat /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null "
+            "| grep -E '^(deb |URIs:|Suites:)' || true",
+        )  # fmt: skip
+        image_id = (await self._ok("image", "inspect", "--format", "{{.Id}}", image)).decode()
+        return {
+            "image": image,
+            "image_id": image_id.strip(),
+            "packages": listed,
+            "sources": [s.strip() for s in sources.decode(errors="replace").splitlines() if s],
+        }
+
     async def start(
         self,
         name: str,

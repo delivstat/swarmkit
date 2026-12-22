@@ -65,6 +65,9 @@ class ToolCallRequest:
     arguments: Mapping[str, Any] | None = None
     #: What the person should read beyond the arguments (an agent-written stack, in full).
     details: str = ""
+    #: When set, only this person may answer (agent-designed-desktops.md §2: the person a desktop
+    #: is being created for approves it, nobody on their behalf). "" means anyone who may approve.
+    owner: str = ""
 
 
 @dataclass(frozen=True)
@@ -318,6 +321,19 @@ def _shown(arguments: Mapping[str, Any] | None) -> str:
     return text[:_MAX_ARGUMENT_CHARS] + f"… ({len(text) - _MAX_ARGUMENT_CHARS} more characters)"
 
 
+def owner_only_refusal(item: ReviewItem, resolver: str) -> str:
+    """Why ``resolver`` may not answer ``item``, or "" if they may. An item with an owner (a
+    desktop being created from an agent's design: agent-designed-desktops.md §2) is answered only
+    by that person, on every path: the chat, the Gates page, ``swarmkit review``."""
+    owner = str(item.output.get("owner") or "")
+    if not item.output.get("owner_only") or not owner or resolver == owner:
+        return ""
+    return (
+        f"only {owner}, the person this desktop is being created for, can answer {item.id}; "
+        "nobody can approve it on their behalf"
+    )
+
+
 # ---- connecting an account (design/details/connect-in-chat.md §1) ----
 
 #: ``output["kind"]`` of a review item that asks a person to connect an account, not to approve.
@@ -544,6 +560,7 @@ class InboxToolApprovals:
                 "arguments": _shown(call.arguments),
                 "run_id": run_id,
                 **({"details": call.details[:_MAX_DETAILS_CHARS]} if call.details else {}),
+                **({"owner": call.owner, "owner_only": True} if call.owner else {}),
             },
             verdict={},
             reason=f"agent '{call.agent_id}' wants to call {target} (permission: strict)",

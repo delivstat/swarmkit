@@ -218,10 +218,7 @@
       "type": "object",
       "additionalProperties": false,
       "title": "Desktops",
-      "description": "Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here.",
-      "required": [
-        "profiles"
-      ],
+      "description": "Disposable desktops agents may create, operate and destroy through `swarmkit desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id; everything else about the desktop is declared here. With `authoring`, agents may also propose their own profiles within its limits (design/details/agent-designed-desktops.md).",
       "properties": {
         "max_concurrent": {
           "type": "integer",
@@ -233,11 +230,103 @@
         },
         "profiles": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "items": {
             "$ref": "#/$defs/desktop_profile"
           },
-          "title": "Profiles"
+          "title": "Profiles",
+          "default": [],
+          "description": "Profiles written here. May be empty when `authoring` lets agents propose them."
+        },
+        "authoring": {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "Authoring",
+          "description": "Lets agents propose their own desktop profiles with desktop_profile_propose, within these limits (design/details/agent-designed-desktops.md §1). Packages aren't limited: every one is listed on the approval card and audited with its installed version. Creating a desktop from an agent's profile waits for the person the run acts for the first time they use it, and only that person can approve it. Unset: agents can't propose profiles.",
+          "properties": {
+            "bases": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": [
+                "debian:bookworm-slim"
+              ],
+              "description": "The only base images an agent's profile may use (Debian or Ubuntu: the desktop layer is installed with apt)."
+            },
+            "network": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "deny",
+                  "allowlist",
+                  "internet",
+                  "host"
+                ]
+              },
+              "default": [
+                "deny",
+                "allowlist",
+                "internet"
+              ],
+              "description": "The network modes an agent's profile may choose. `host` is never allowed unless listed here."
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Maxima. A proposal's own limits above these are lowered to them, and it's told.",
+              "properties": {
+                "cpus": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 16,
+                  "default": 2
+                },
+                "memory_mb": {
+                  "type": "integer",
+                  "minimum": 256,
+                  "maximum": 32768,
+                  "default": 4096
+                },
+                "ttl_seconds": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 86400,
+                  "default": 3600
+                }
+              }
+            },
+            "approve_at_least": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "click",
+                  "type",
+                  "key",
+                  "scroll",
+                  "destroy"
+                ]
+              },
+              "default": [
+                "type"
+              ],
+              "description": "Actions that always wait for a person on an agent profile's desktops, whatever it asks for. Creating one is handled separately: it always waits the first time each person uses the profile."
+            },
+            "secrets": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": [],
+              "description": "Credentials (ids in `credentials`) an agent's profile may list for desktop_type_secret."
+            }
+          }
         }
       }
     },
