@@ -251,3 +251,25 @@ async def record_run_ended(
         await _record(
             governance, "desktop.run_ended", "runtime", {"run_id": run_id, "desktops": ended}
         )
+
+
+async def record_profile_event(
+    governance: Any, event_type: str, actor: str, payload: dict[str, Any]
+) -> None:
+    """One ``desktop.profile_*`` event from the HTTP routes or the CLI (shared, unshared,
+    deleted, orphaned). Best-effort: a failing audit store is logged and doesn't undo the act."""
+    if governance is None:
+        return
+    from swarmkit_runtime.governance import AuditEvent  # noqa: PLC0415
+
+    try:
+        await governance.record_event(
+            AuditEvent(
+                event_type=event_type,
+                agent_id=actor,
+                timestamp=datetime.now(tz=UTC),
+                payload={**payload, "actor": actor},
+            )
+        )
+    except Exception:
+        _log.warning("couldn't record %s for %s", event_type, actor, exc_info=True)

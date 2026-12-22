@@ -1,6 +1,6 @@
 # HTTP API
 
-Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 126 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
+Every endpoint `swarmkit serve` exposes, generated from the server's own OpenAPI document (`GET /openapi.json` on a running instance has the schemas; `/docs` renders them). 132 operations. The prose reference — auth modes, triggers, attachments, SSE — is [Serve mode](serve.md); the event contract an application consumes is [Events](events.md).
 
 Paths are relative to the server root. `{...}` segments are path parameters.
 
@@ -149,6 +149,12 @@ Paths are relative to the server root. `{...}` segments are path parameters.
 | `PUT` | `/api/connect/{credential_id}/secret` | Keep a secret a person entered for a `stored` credential (connect-in-chat.md §5). |
 | `PUT` | `/api/contracts/{contract_id}` | Replace a contract's YAML; validated before it is written. |
 | `GET` | `/api/contracts/{contract_id}/yaml` | A contract's YAML as written on disk. |
+| `GET` | `/api/desktop-profiles` | The caller's agent-designed desktop profiles: `mine`, `shared` with them, or `all`. |
+| `POST` | `/api/desktop-profiles/people/{person}/remove` | A person left: keep their shared desktop profiles for others, delete the rest (admin). |
+| `GET` | `/api/desktop-profiles/{profile_id}` | One desktop profile the caller can see, with its approval card, sharing and uses. |
+| `DELETE` | `/api/desktop-profiles/{profile_id}` | Delete your desktop profile, or remove one shared with you from your list. |
+| `POST` | `/api/desktop-profiles/{profile_id}/share` | Share your desktop profile with named people, or everyone (owner only). |
+| `DELETE` | `/api/desktop-profiles/{profile_id}/share/{whom}` | Stop sharing your desktop profile with a person, or with everyone (``*``). |
 | `GET` | `/api/evals` | Every valid eval set, each with its last run's status and pass rate. |
 | `POST` | `/api/evals` | Create a set from YAML; its file is `evals/<metadata.id>.yaml`. |
 | `POST` | `/api/evals/capture` | Capture the runs and write the set through the validated eval-set write (`admin`). |

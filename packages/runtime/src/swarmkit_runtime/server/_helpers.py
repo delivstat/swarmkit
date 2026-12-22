@@ -154,7 +154,7 @@ def _check_pipeline_webhook_signature(
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
 
-def _required_action(method: str, path: str) -> str | None:  # noqa: PLR0911
+def _required_action(method: str, path: str) -> str | None:  # noqa: PLR0911, PLR0912
     """The serve:* tier action a route requires, or None for auth-exempt.
 
     read = all GETs (observe); admin = artifact mutation (/api/* writes) + canary
@@ -204,6 +204,11 @@ def _required_action(method: str, path: str) -> str | None:  # noqa: PLR0911
     is_chat = path in ("/api/ag-ui/run", "/api/ag-ui/run/attach")
     if is_secret or is_chat or (method.upper() == "POST" and path == "/api/oauth/login"):
         return "run"
+    # Desktop profiles an agent designed belong to a person (agent-designed-desktops.md §2):
+    # sharing, unsharing and deleting your own are owner-scoped in the handler, like disconnecting
+    # your own account. Removing a person, which touches everyone's, is an administrator's.
+    if path.startswith("/api/desktop-profiles/") and method.upper() != "GET":
+        return "admin" if path.startswith("/api/desktop-profiles/people/") else "run"
     if method.upper() == "GET":
         return "read"
     # A capture preview is a POST only to carry its selection; it reads runs and writes nothing.

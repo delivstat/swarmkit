@@ -41,6 +41,7 @@ from ._routes_ag_ui import _register_ag_ui_routes
 from ._routes_config import _register_config_routes
 from ._routes_conversations import _register_conversation_routes
 from ._routes_crud import _register_crud_routes
+from ._routes_desktop_profiles import _register_desktop_profile_routes
 from ._routes_evals import _register_eval_routes, _sweep_stale_eval_runs, cancel_eval_tasks
 from ._routes_events import _register_event_routes
 from ._routes_events_stream import _register_event_stream_routes
@@ -494,6 +495,7 @@ def create_app(  # noqa: PLR0915
         ),
     )
     _register_review_routes(app, workspace_path)
+    _register_desktop_profile_routes(app, workspace_path)
     _register_fleet_routes(app)
     _register_memory_routes(app)
     _register_mcp_invoke_routes(app)

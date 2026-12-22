@@ -192,7 +192,12 @@ preferred when the task names its sites, and the agent is prompted to say why it
   - `POST /api/desktop-profiles/{id}/share` `{"people": [...]}` or `{"everyone": true}`,
     `DELETE /api/desktop-profiles/{id}/share/{person}`;
   - `DELETE /api/desktop-profiles/{id}` (owner only).
-- CLI: `swarmkit desktop profiles ls|show|share|unshare|rm`, the same calls.
+- CLI: `swarmkit desktop profiles ls|show|rm|remove-person`. As built (slice 3), the CLI is the
+  administrator's: a local CLI's only identity is the OS user, and whoever is at that prompt can read
+  the workspace's files anyway. Sharing and unsharing are the owner's own acts, done as them
+  through serve, so they aren't CLI commands.
+- Removing a person is an administrator's action (`POST /api/desktop-profiles/people/{person}/remove`,
+  `swarmkit desktop profiles remove-person`): SwarmKit can't see someone leave the identity provider.
 - Review items gain an `owner`; resolving an owned item checks the resolver is its owner.
 - Audit: the eight `desktop.profile_*` events.
 

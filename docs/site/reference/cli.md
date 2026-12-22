@@ -3,7 +3,7 @@
 ## Every command
 
 <!-- BEGIN GENERATED: commands -->
-81 commands, from the CLI itself (`swarmkit <command> --help` for the options).
+85 commands, from the CLI itself (`swarmkit <command> --help` for the options).
 
 | Command | What it does |
 |---|---|
@@ -28,6 +28,10 @@
 | `swarmkit connections-server` | Launch the connections MCP server (stdio): which accounts the workspace offers (credentials |
 | `swarmkit conversations` | List saved conversations. Use --pick to resume one interactively. |
 | `swarmkit debug` | Retrieve LLM prompts and responses from the local ring buffer. |
+| `swarmkit desktop profiles ls` | Every agent-designed profile in the workspace, newest first. |
+| `swarmkit desktop profiles remove-person` | A person left: keep their shared profiles for others, delete the rest. |
+| `swarmkit desktop profiles rm` | Delete a profile, whoever owns it. Desktops already running from it aren't touched. |
+| `swarmkit desktop profiles show` | One profile in full: what it installs, starts and reaches, sharing, and its uses. |
 | `swarmkit desktop-server` | Launch the disposable-desktops MCP server (stdio) over the workspace's desktop profiles. |
 | `swarmkit desktop-stacks` | List the stacks agents proposed with desktop_stack_propose, newest first |
 | `swarmkit docs-pack` | Bundle SwarmKit docs + schemas + workspace state into a paste-ready prompt. |
