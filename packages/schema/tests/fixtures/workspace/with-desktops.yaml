@@ -28,3 +28,10 @@ desktops:
         - [firefox-esr, "https://docs.example.org"]
       network: allowlist
       allow: [docs.example.org]
+    - id: web-browser
+      description: Firefox that can reach any public website, and nothing on the local network.
+      image:
+        packages: [firefox-esr]
+      start:
+        - [firefox-esr]
+      network: internet

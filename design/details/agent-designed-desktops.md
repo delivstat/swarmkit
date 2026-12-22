@@ -142,8 +142,9 @@ existing `desktop.create` carrying the profile id and its creator.
 
 ## 3. `network: internet`
 
-Any public host, nothing private. Through the existing egress proxy, switched from tinyproxy to
-**squid**, which filters on the *resolved destination address* rather than the name:
+Any public host, nothing private. Through the egress layer's same shape (an internal network whose
+only way out is a proxy), with **squid** as the proxy, which filters on the *resolved destination
+address* rather than the name:
 
 - refused: loopback, RFC 1918, link-local (including cloud metadata `169.254.169.254`), CGNAT
   `100.64/10`, unique-local and link-local IPv6, and the Docker networks the host has;
@@ -151,7 +152,8 @@ Any public host, nothing private. Through the existing egress proxy, switched fr
 - the proxy resolves and connects itself, so a name that resolves to a private address
   (DNS rebinding) is refused at connect time, not just when first looked up.
 
-`allowlist` keeps its current exact-match meaning on the same proxy. Written profiles may use
+`allowlist` keeps tinyproxy and its exact-match meaning, unchanged, since the executor sandbox
+uses it too. Written profiles may use
 `internet` too. It's the default an agent proposes for "browse the web"; a narrower `allowlist` is
 preferred when the task names its sites, and the agent is prompted to say why it needs more.
 

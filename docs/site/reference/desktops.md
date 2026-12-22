@@ -95,8 +95,8 @@ bundle with every one.
 | `approve` | list of `create`, `click`, `type`, `key`, `scroll`, `destroy` | `[]`, or `[create]` when `network` isn't `deny` | Actions on this profile's desktops that wait for a person's approval. An explicit list, even empty, replaces the default. |
 | `secrets` | list of credential ids | `[]` | Credentials `desktop_type_secret` may type on this profile's desktops (a password for a site's sign-in page). Each must be declared under the workspace's `credentials:`. See [Typing a password](#typing-a-password). |
 | `on_reject` | `keep` \| `destroy` \| `stop` | `keep` | What a rejected or unanswered call does: keep the desktop, destroy it, or stop the whole run. |
-| `network` | `deny` \| `allowlist` \| `host` | `deny` | No network; only the hosts in `allow` (through a filtering proxy); or the host's own network, VPN included. |
-| `allow` | list of hostnames | `[]` | Required with `allowlist`; an error with `host`. |
+| `network` | `deny` \| `allowlist` \| `internet` \| `host` | `deny` | No network; only the hosts in `allow` (through a filtering proxy); any public website and nothing on the local network (through a proxy); or the host's own network, VPN included. |
+| `allow` | list of hostnames | `[]` | Required with `allowlist`; an error with `internet` or `host`. |
 | `files` | list of `{from, to}` | `[]` | Workspace files copied in at start. `from` is inside the workspace; `to` is an absolute path. Never a mount. |
 | `stack` | `{compose, desktop}` | none | The compose file the desktop comes up with by default. `desktop` names the desktop's service (default `desktop`). |
 | `stacks` | list of `{compose, desktop}` | `[]` | Other compose files a `desktop_create` call may name. |
@@ -105,7 +105,7 @@ bundle with every one.
 **Combinations that are refused when the workspace loads:**
 
 - `network: allowlist` without `allow`.
-- `network: host` with `allow`.
+- `network: internet` or `network: host` with `allow`.
 - `network: host` with `stack`, `stacks` or `agent_stacks`.
 - A `files`, `stack` or `stacks` path outside the workspace, or one that doesn't exist.
 - A `secrets` entry the workspace doesn't declare under `credentials:`.
@@ -117,7 +117,16 @@ bundle with every one.
 |---|---|---|---|
 | `deny` | nothing | the stack's services, on an internal network; nothing outside | no |
 | `allowlist` | only the hosts in `allow`, over HTTP(S), through a proxy | the stack's services; only the desktop also gets the proxy | yes |
+| `internet` | any public website on ports 80 and 443, through a proxy that refuses private, loopback, link-local (cloud metadata included), CGNAT and other non-public addresses, checked on the address a name resolves to | the stack's services; only the desktop also gets the proxy | yes |
 | `host` | everything the host reaches: its routes, DNS and VPN, every port, the host's own `127.0.0.1` | not supported | yes |
+
+`internet` is the one to use for open browsing: a desktop can read any public site, but not
+your router, NAS, home automation or anything else on the local network, nor the cloud metadata
+address, even through a public name that points at one of them. Use `allowlist` when the task
+names its sites, and `host` only for a VPN or intranet.
+
+![A network: internet desktop: Firefox shows example.com](../img/desktops/internet-public-site.png)
+![The same desktop: the proxy refuses a page on the local network](../img/desktops/internet-lan-refused.png)
 
 On Docker Desktop (macOS, Windows), "host" is the Docker VM's network, which may not have your VPN.
 On WSL with Docker inside the distro, it's the distro's network.

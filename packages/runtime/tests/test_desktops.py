@@ -159,6 +159,29 @@ def _manager(tmp_path: Path, desktops: str = EDITOR) -> tuple[DesktopManager, Fa
 
 
 class TestProfiles:
+    def test_internet_network_reaches_public_sites_with_approval_and_no_allowlist(
+        self, tmp_path: Path
+    ) -> None:
+        """agent-designed-desktops.md §3: `internet` is any public site through the proxy, so
+        `allow` can't apply; like any networked profile, creating one waits for a person."""
+        cfg = load_desktops_config(
+            _workspace(
+                tmp_path,
+                "desktops: {profiles: [{id: web, description: Firefox., network: internet}]}",
+            )
+        )
+        p = cfg.profiles["web"]
+        assert p.network == "internet" and p.approve == frozenset({"create"})
+        assert "any public website, nothing on the local network" in p.summary()
+        with pytest.raises(DesktopsConfigError, match="allow: doesn't apply"):
+            load_desktops_config(
+                _workspace(
+                    tmp_path,
+                    "desktops: {profiles: [{id: w, description: W., network: internet, "
+                    "allow: [example.com]}]}",
+                )
+            )
+
     def test_host_network_is_a_profile_choice_with_approval_and_no_allowlist(
         self, tmp_path: Path
     ) -> None:

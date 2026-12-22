@@ -1602,11 +1602,12 @@ class OnReject(StrEnum):
 
 class Network(StrEnum):
     """
-    `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.
+    `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a proxy that refuses private, loopback, link-local (cloud metadata included) and other non-public addresses, checked on the address a name resolves to; `allow` doesn't apply. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.
     """
 
     deny = "deny"
     allowlist = "allowlist"
+    internet = "internet"
     host = "host"
 
 
@@ -1727,7 +1728,7 @@ class DesktopProfile(BaseModel):
     )
     network: Network | None = Field(
         "deny",
-        description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.",
+        description="`deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a proxy that refuses private, loopback, link-local (cloud metadata included) and other non-public addresses, checked on the address a name resolves to; `allow` doesn't apply. `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation from it; `allow` doesn't apply, and creating one needs a person's approval unless `approve:` says otherwise.",
     )
     allow: list[AllowItem] | None = Field(
         None, description="Hosts reachable when `network: allowlist`."

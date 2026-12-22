@@ -11,6 +11,12 @@ and nothing else. Docker has no per-host egress ACL, so we stand up the standard
     client routes through it, while the missing default route means a client that ignores the proxy
     simply can't reach anything.
 
+``network: internet`` (desktops only, agent-designed-desktops.md §3) is the same shape with a
+different filter: **squid** instead of tinyproxy, admitting any host *except* private, loopback,
+link-local (cloud metadata included), CGNAT, multicast and reserved addresses, on ports 80 and 443.
+The check is on the *resolved* address, so a public name that resolves to a private one is
+refused too; squid resolves and connects itself, from the same lookup.
+
 Consistent with the rest of the feature, **SwarmKit publishes no proxy image**: the proxy is an
 inline Dockerfile built locally, once, content-addressed + cached (same idea as build-in-sandbox).
 """
@@ -33,6 +39,31 @@ _PROXY_PORT = 8888
 # The proxy image is data, not a published artifact: a minimal alpine + tinyproxy, built locally.
 _PROXY_DOCKERFILE = "FROM alpine:3.20\nRUN apk add --no-cache tinyproxy\n"
 _PROXY_IMAGE_PREFIX = "swarmkit-egress-proxy"
+_INTERNET_DOCKERFILE = "FROM alpine:3.20\nRUN apk add --no-cache squid\n"
+_INTERNET_IMAGE_PREFIX = "swarmkit-egress-internet"
+
+# Never reachable under `network: internet`: everything that isn't the public internet. IPv4
+# this-network, private (RFC 1918), CGNAT, loopback, link-local (169.254.169.254, the cloud
+# metadata address, is in it), IETF protocol assignments, benchmarking, multicast and reserved;
+# IPv6 unspecified, loopback, unique-local, link-local and multicast.
+PRIVATE_RANGES: tuple[str, ...] = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "::/128",
+    "::1",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+)
 
 
 @dataclass(frozen=True)
@@ -82,13 +113,41 @@ def _filter_file(allow: Sequence[str]) -> str:
     return "".join(f"^{re.escape(host)}$\n" for host in allow)
 
 
-async def _ensure_proxy_image(runtime: str) -> str:
-    """Build the tinyproxy image once (content-addressed); reuse if the tag already exists."""
-    tag = _proxy_image_tag()
+def _squid_conf() -> str:
+    """squid config for ``network: internet``: any public host on 80/443, nothing private. Logs go
+    to files inside the container (squid drops root before opening them, and can't open the
+    container's stdout as its own user)."""
+    return (
+        f"http_port {_PROXY_PORT}\n"
+        f"acl to_private dst {' '.join(PRIVATE_RANGES)}\n"
+        "acl web_ports port 80 443\n"
+        "acl tls_port port 443\n"
+        "acl CONNECT method CONNECT\n"
+        "http_access deny !web_ports\n"
+        "http_access deny CONNECT !tls_port\n"
+        "http_access deny to_private\n"
+        "http_access allow all\n"
+        "cache deny all\n"
+        "access_log stdio:/tmp/access.log\n"
+        "cache_log /tmp/cache.log\n"
+        "pid_filename none\n"
+        "coredump_dir /tmp\n"
+    )
+
+
+def _internet_image_tag() -> str:
+    digest = hashlib.sha256(_INTERNET_DOCKERFILE.encode()).hexdigest()[:12]
+    return f"{_INTERNET_IMAGE_PREFIX}:{digest}"
+
+
+async def _ensure_proxy_image(runtime: str, *, internet: bool = False) -> str:
+    """Build the proxy image once (content-addressed); reuse if the tag already exists."""
+    tag = _internet_image_tag() if internet else _proxy_image_tag()
+    dockerfile = _INTERNET_DOCKERFILE if internet else _PROXY_DOCKERFILE
     code, _out, _err = await _run(runtime, "image", "inspect", tag)
     if code == 0:
         return tag
-    code, _out, err = await _run(runtime, "build", "-t", tag, "-", stdin=_PROXY_DOCKERFILE)
+    code, _out, err = await _run(runtime, "build", "-t", tag, "-", stdin=dockerfile)
     if code != 0:
         raise ExecutorError(f"failed to build the egress proxy image {tag}: {err.strip()}")
     return tag
@@ -108,28 +167,34 @@ async def egress_for(
     - ``deny`` → ``--network none`` (no provisioning, nothing to clean up).
     - ``allowlist`` → an internal network + a filtered forward proxy; yields the network arg + the
       ``*_PROXY`` env the harness needs. Torn down (proxy container + network + temp conf) on exit.
+    - ``internet`` → the same, with squid admitting any public host and no private one.
 
     ``ttl_seconds`` bounds the proxy without relying on this process: it runs under ``timeout`` and
     with ``--rm``, so it stops and is removed when the time passes even if the caller was killed
     (disposable desktops, #1159). Executors don't pass it, and are unchanged.
     """
-    if network != "allowlist":
+    if network not in ("allowlist", "internet"):
         yield EgressWiring(network_args=("--network", "none"))
         return
+    internet = network == "internet"
 
     net = f"swarmkit-sbx-{run_id[:12]}"
     proxy = f"swarmkit-proxy-{run_id[:12]}"
     conf_dir = Path(tempfile.mkdtemp(prefix="swarmkit-egress-"))
     try:
-        (conf_dir / "tinyproxy.conf").write_text(_tinyproxy_conf(allow), encoding="utf-8")
-        (conf_dir / "filter").write_text(_filter_file(allow), encoding="utf-8")
-        image = await _ensure_proxy_image(runtime)
+        if internet:
+            (conf_dir / "squid.conf").write_text(_squid_conf(), encoding="utf-8")
+            command: tuple[str, ...] = ("squid", "-N", "-f", "/etc/swarmkit-egress/squid.conf")
+        else:
+            (conf_dir / "tinyproxy.conf").write_text(_tinyproxy_conf(allow), encoding="utf-8")
+            (conf_dir / "filter").write_text(_filter_file(allow), encoding="utf-8")
+            command = ("tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf")
+        image = await _ensure_proxy_image(runtime, internet=internet)
 
         code, _out, err = await _run(runtime, "network", "create", "--internal", net)
         if code != 0:
             raise ExecutorError(f"failed to create egress network {net}: {err.strip()}")
         bounded = ("--rm",) if ttl_seconds else ()
-        command: tuple[str, ...] = ("tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf")
         if ttl_seconds:
             command = ("timeout", str(ttl_seconds), *command)
         code, _out, err = await _run(
@@ -142,7 +207,7 @@ async def egress_for(
             "--network",
             net,
             "-v",
-            f"{conf_dir}:/etc/tinyproxy:ro",
+            f"{conf_dir}:{'/etc/swarmkit-egress' if internet else '/etc/tinyproxy'}:ro",
             image,
             *command,
         )
@@ -171,4 +236,4 @@ async def egress_for(
         shutil.rmtree(conf_dir, ignore_errors=True)
 
 
-__all__ = ["EgressWiring", "egress_for"]
+__all__ = ["PRIVATE_RANGES", "EgressWiring", "egress_for"]
