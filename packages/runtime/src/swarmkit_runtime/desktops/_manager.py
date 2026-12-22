@@ -41,9 +41,17 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from . import _agent_profiles as agent_profiles
 from . import _agent_stacks as agent_stacks
 from ._backend import LABEL, DesktopBackend, RunningDesktop
-from ._profiles import PROXIED, DesktopProfile, DesktopsConfig, StackRef
+from ._profiles import (
+    PROXIED,
+    DesktopProfile,
+    DesktopsConfig,
+    DesktopsConfigError,
+    StackRef,
+    profile_from_proposal,
+)
 from ._stack import AgentStackRules, StackError, StackPlan, plan_stack
 
 if TYPE_CHECKING:
@@ -86,6 +94,9 @@ class Desktop:
     run_id: str = ""
     #: The stack it came up with, if any: what ran, its hash and what it asks for.
     stack: StackPlan | None = None
+    #: For an agent-designed profile: its id, hash, whether this was the person's first use (so
+    #: their approval), and the package audit of the image that ran (agent-designed-desktops §2).
+    agent_profile: dict[str, object] | None = None
     _egress: AsyncExitStack = field(default_factory=AsyncExitStack, repr=False)
 
     def __post_init__(self) -> None:
@@ -163,11 +174,136 @@ class DesktopManager:
 
     # ---- lifecycle -------------------------------------------------------------------------
 
-    async def create(self, profile_id: str, *, run_id: str = "", stack: str = "") -> Desktop:
+    def _agent_profile(self, profile_id: str, person: str) -> agent_profiles.StoredProfile:
+        """An agent-designed profile the person may use; a readable refusal otherwise."""
+        if self.config.authoring is None:
+            raise DesktopError("this workspace doesn't let agents design desktop profiles")
+        try:
+            stored = agent_profiles.load(self.config.workspace_root, profile_id)
+        except agent_profiles.AgentProfileError as exc:
+            raise DesktopError(str(exc)) from exc
+        if not agent_profiles.visible_to(stored, person):
+            raise DesktopError(f"no desktop profile {profile_id!r} of yours")
+        return stored
+
+    async def _audit_agent_profile(
+        self,
+        stored: agent_profiles.StoredProfile,
+        image: str,
+        profile: DesktopProfile,
+        person: str,
+    ) -> dict[str, object]:
+        """What ran, for the audit log and the profile's page: each package's installed version,
+        the apt sources and the image. Packages aren't limited, so they're recorded instead."""
+        info: dict[str, object] = {
+            "id": stored.id,
+            "sha256": stored.sha256,
+            "owner": stored.owner,
+            "person": person,
+            "first_use": not stored.approved_for(person),
+        }
+        inventory = getattr(self.backend, "inventory", None)
+        if inventory is not None:
+            try:
+                info["built"] = await inventory(image, profile.packages)
+            except Exception as exc:  # the desktop still runs; the gap is recorded, not hidden
+                _logger.warning("could not list the packages in %s: %s", image, exc)
+                info["built"] = {"image": image, "error": str(exc)[:300]}
+        return info
+
+    def _profile_of(self, stored: agent_profiles.StoredProfile) -> DesktopProfile:
+        try:
+            return profile_from_proposal(
+                self.config.workspace_root, {**stored.proposal, "id": stored.id}
+            )
+        except DesktopsConfigError as exc:
+            raise DesktopError(f"profile {stored.id} can't be used: {exc}") from exc
+
+    def propose_profile(
+        self,
+        *,
+        name: str,
+        description: str,
+        packages: list[str],
+        start: list[list[str]],
+        network: str,
+        allow: list[str],
+        limits: dict[str, object],
+        approve: list[str],
+        base: str = "",
+        secrets: list[str] | None = None,
+        person: str = "",
+        run_id: str = "",
+    ) -> agent_profiles.StoredProfile:
+        """Check an agent's desktop design against the ceiling and store it; starts nothing."""
+        ceiling = self.config.authoring
+        if ceiling is None:
+            raise DesktopError(
+                "this workspace doesn't let agents design desktop profiles (no "
+                "desktops.authoring); use one of desktop_profiles"
+            )
+        try:
+            proposal, notes = agent_profiles.check_proposal(
+                ceiling,
+                name=name,
+                description=description,
+                packages=packages,
+                start=start,
+                network=network,
+                allow=allow,
+                limits=limits,
+                approve=approve,
+                base=base,
+                secrets=secrets or [],
+            )
+        except agent_profiles.AgentProfileError as exc:
+            raise DesktopError(str(exc)) from exc
+        stored = agent_profiles.store(
+            self.config.workspace_root,
+            name=name,
+            proposal=proposal,
+            notes=notes,
+            owner=person,
+            run_id=run_id,
+        )
+        self._profile_of(stored)  # built by the same rules a create will use, so it fails now
+        return stored
+
+    def show_profile(self, profile_id: str, person: str = "") -> str:
+        return agent_profiles.show(self._agent_profile(profile_id, person), person=person)
+
+    def profile_listing(self, person: str = "") -> list[str]:
+        """What desktop_profiles shows: the written profiles, then the person's own designs."""
+        lines = [p.summary() for p in self.config.profiles.values()]
+        if self.config.authoring is not None:
+            for stored in agent_profiles.listed(self.config.workspace_root, person):
+                status = (
+                    "approved by you" if stored.approved_for(person) else "waits for your approval"
+                )
+                lines.append(
+                    f"{self._profile_of(stored).summary()} [designed by an agent; {status}]"
+                )
+        return lines
+
+    def _profile_for_create(
+        self, profile_id: str, stack: str, person: str
+    ) -> tuple[DesktopProfile, agent_profiles.StoredProfile | None]:
+        """The profile a create names: a written one, or the person's agent-designed one."""
+        if agent_profiles.is_agent_profile(profile_id):
+            stored = self._agent_profile(profile_id, person)
+            if stack:
+                raise DesktopError("an agent-designed profile has no stacks; leave stack empty")
+            return self._profile_of(stored), stored
         profile = self.config.profiles.get(profile_id)
         if profile is None:
             known = ", ".join(sorted(self.config.profiles))
             raise DesktopError(f"no desktop profile {profile_id!r}; the profiles are: {known}")
+        return profile, None
+
+    async def create(
+        self, profile_id: str, *, run_id: str = "", stack: str = "", person: str = ""
+    ) -> Desktop:
+        profile, stored_profile = self._profile_for_create(profile_id, stack, person)
         stored: agent_stacks.StoredStack | None = None
         rules: AgentStackRules | None = None
         if agent_stacks.is_agent_ref(stack):
@@ -215,6 +351,10 @@ class DesktopManager:
             }
             try:
                 image = await self.backend.prepare(profile)
+                if stored_profile is not None:
+                    desktop.agent_profile = await self._audit_agent_profile(
+                        stored_profile, image, profile, person
+                    )
                 wiring = await desktop._egress.enter_async_context(
                     self._egress(profile, desktop_id)
                 )
@@ -254,6 +394,11 @@ class DesktopManager:
                     await desktop._egress.aclose()
                 raise DesktopError(f"could not start a {profile.id} desktop: {exc}") from exc
             self._desktops[desktop_id] = desktop
+            if stored_profile is not None and desktop.agent_profile is not None:
+                built = desktop.agent_profile.get("built")
+                desktop.agent_profile["first_use"] = agent_profiles.record_use(
+                    stored_profile, person, built if isinstance(built, dict) else None
+                )
         self.ensure_reaper()
         return desktop
 
@@ -385,7 +530,13 @@ class DesktopManager:
             raise DesktopError(str(exc)) from exc
 
     def requires_approval(
-        self, tool: str, *, desktop_id: str = "", profile_id: str = "", stack: str = ""
+        self,
+        tool: str,
+        *,
+        desktop_id: str = "",
+        profile_id: str = "",
+        stack: str = "",
+        person: str = "",
     ) -> bool:
         """Whether the profile lists this action in ``approve:`` (resumable-approvals.md §6).
 
@@ -397,6 +548,14 @@ class DesktopManager:
             return True
         if tool == "desktop_type_secret":  # typing a credential always waits (connect-in-chat 6c)
             return True
+        if tool == "desktop_create" and agent_profiles.is_agent_profile(profile_id):
+            # An agent's design waits the first time each person uses it; after that its own
+            # approve: list applies, and never lists create (agent-designed-desktops.md §2).
+            try:
+                stored = self._agent_profile(profile_id, person)
+            except DesktopError:
+                return False  # the create then fails on its own terms
+            return not stored.approved_for(person)
         action = tool.removeprefix("desktop_")
         if tool == "desktop_create":
             profile = self.config.profiles.get(profile_id)
@@ -482,9 +641,18 @@ class DesktopManager:
     def adopted(self) -> list[str]:
         return [d.id for d in self.owned() if d.adopted]
 
+    def _adoptable_profile(self, profile_id: str) -> DesktopProfile | None:
+        """A kept desktop's profile: a written one, or an agent design still stored unchanged."""
+        if not agent_profiles.is_agent_profile(profile_id):
+            return self.config.profiles.get(profile_id)
+        try:
+            return self._profile_of(agent_profiles.load(self.config.workspace_root, profile_id))
+        except (agent_profiles.AgentProfileError, DesktopError):
+            return None  # edited or removed since: not adopted, so it's removed
+
     async def _adopt(self, found: RunningDesktop, now: float) -> bool:
         """Take over a desktop an exited server kept for a parked run; False if it wasn't kept."""
-        profile = self.config.profiles.get(found.labels.get(L_PROFILE, ""))
+        profile = self._adoptable_profile(found.labels.get(L_PROFILE, ""))
         created = found.labels.get(L_CREATED, "")
         deadline = found.labels.get(L_DEADLINE, "")
         if profile is None or not created.isdigit() or not deadline.isdigit():

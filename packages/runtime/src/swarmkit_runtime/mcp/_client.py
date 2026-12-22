@@ -839,6 +839,10 @@ class MCPClientManager:
         meta: dict[str, Any] | None = None
         if run_id and self.is_desktop_server(server_id):
             meta = {DESKTOP_RUN_META: run_id}
+            # Whose agent-designed profiles the call sees and who approves their first use
+            # (agent-designed-desktops.md §2).
+            if person := current_principal():
+                meta[DESKTOP_PRINCIPAL_META] = person
             if secret:
                 meta[DESKTOP_SECRET_META] = secret
         elif self.is_connections_server(server_id):
@@ -935,13 +939,20 @@ class MCPClientManager:
         self, server_id: str, tool_name: str, arguments: dict[str, Any] | None
     ) -> str:
         """What a person approving this desktop call should read beyond its arguments: for a
-        create from an agent-written stack, the whole stack (``desktop_stack_show``)."""
+        create from an agent-written stack, the whole stack (``desktop_stack_show``); from an
+        agent-designed profile, the whole design (``desktop_profile_show``)."""
         stack = str((arguments or {}).get("stack", ""))
-        if (
-            tool_name != "desktop_create"
-            or not stack.startswith(AGENT_STACK_PREFIX)
-            or not self.is_desktop_server(server_id)
-        ):
+        profile = str((arguments or {}).get("profile", ""))
+        if tool_name != "desktop_create" or not self.is_desktop_server(server_id):
+            return ""
+        if profile.startswith(AGENT_PROFILE_PREFIX) and not stack:
+            try:
+                response = await self.call_tool(server_id, "desktop_profile_show", {"id": profile})
+                blocks = getattr(response.data, "content", None) or []
+                return next((getattr(b, "text", "") for b in blocks if getattr(b, "text", "")), "")
+            except Exception as exc:  # the person still sees the id, and can refuse
+                return f"(could not load {profile} to show it: {exc})"
+        if not stack.startswith(AGENT_STACK_PREFIX):
             return ""
         try:
             response = await self.call_tool(server_id, "desktop_stack_show", {"ref": stack})
@@ -1170,6 +1181,9 @@ DESKTOP_APPROVAL = "desktop_approval"
 #: An agent-written stack's reference (desktops/_agent_stacks.py); its create always waits.
 AGENT_STACK_PREFIX = "agent:"
 DESKTOP_RUN_META = "swarmkit/run_id"
+DESKTOP_PRINCIPAL_META = "swarmkit/principal"
+#: An agent-designed profile's id (desktops/_agent_profiles.py); its first create per person waits.
+AGENT_PROFILE_PREFIX = "agent:"
 #: `desktop_type_secret`'s value, in `_meta`: never an argument (connect-in-chat.md §4, 6c).
 DESKTOP_SECRET_META = "swarmkit/secret"
 DESKTOP_TYPE_SECRET = "desktop_type_secret"

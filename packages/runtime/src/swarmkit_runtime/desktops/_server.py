@@ -97,6 +97,14 @@ def _calling_run() -> str:
     return _meta(RUN_META_KEY)
 
 
+#: The person the calling run acts for, set by the runtime: whose agent profiles a call sees.
+PRINCIPAL_META_KEY = "swarmkit/principal"
+
+
+def _calling_person() -> str:
+    return _meta(PRINCIPAL_META_KEY)
+
+
 def _in_screen(desktop_id: str, x: int, y: int) -> None:
     p = _mgr().get(desktop_id).profile
     if not (0 <= x < p.width and 0 <= y < p.height):
@@ -106,8 +114,68 @@ def _in_screen(desktop_id: str, x: int, y: int) -> None:
 @server.tool(annotations=_READ)
 async def desktop_profiles() -> str:
     """List the desktop profiles this workspace allows: what each has installed, its screen,
-    its network, and its time limit. Pass a profile id to desktop_create."""
-    return "\n".join(p.summary() for p in _mgr().config.profiles.values())
+    its network, and its time limit, then the ones you designed. Pass a profile id to
+    desktop_create. If none fits the task, design one with desktop_profile_propose."""
+    try:
+        return "\n".join(_mgr().profile_listing(_calling_person())) or "no profiles yet"
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
+
+
+@server.tool(annotations=_WRITE)
+async def desktop_profile_propose(
+    name: str,
+    description: str,
+    packages: list[str] | None = None,
+    start: list[list[str]] | None = None,
+    network: str = "deny",
+    allow: list[str] | None = None,
+    limits: dict[str, float] | None = None,
+    approve: list[str] | None = None,
+    base: str = "",
+    secrets: list[str] | None = None,
+) -> str:
+    """Design a desktop for the task when no profile in desktop_profiles fits. Starts nothing.
+
+    name: short id (lowercase, digits, -). description: what it's for and what's on it.
+    packages: Debian apt packages, e.g. ["firefox-esr", "libreoffice-calc"]. start: programs to
+    open at start, each an argv list, e.g. [["firefox-esr", "https://example.org"]]. network:
+    "deny" (none), "allowlist" (only the hosts in allow), or "internet" (any public website,
+    nothing local); choose the narrowest that does the task. limits: {cpus, memory_mb,
+    ttl_seconds}; a browser needs memory_mb 3072 or more. approve: actions that should ask the
+    person first (click, type, key, scroll, destroy).
+
+    Returns the profile id for desktop_create(profile=<id>). The first create from it waits for
+    the person you're working for to approve it, with every package shown to them. A refusal
+    lists every reason; fix them all and propose again."""
+    try:
+        stored = _mgr().propose_profile(
+            name=name,
+            description=description,
+            packages=packages or [],
+            start=start or [],
+            network=network,
+            allow=allow or [],
+            limits=dict(limits or {}),
+            approve=approve or [],
+            base=base,
+            secrets=secrets,
+            person=_calling_person(),
+            run_id=_calling_run(),
+        )
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
+    return json.dumps({"id": stored.id, "sha256": stored.sha256, "notes": list(stored.notes)})
+
+
+@server.tool(annotations=_READ)
+async def desktop_profile_show(id: str) -> str:
+    """Show a profile an agent designed: what it installs, starts and reaches, its limits, what
+    asks first, and whether you've approved it."""
+    try:
+        return _mgr().show_profile(id, _calling_person())
+    except DesktopError as exc:
+        return f"ERROR: {exc}"
 
 
 @server.tool(annotations=_WRITE)
@@ -117,13 +185,17 @@ async def desktop_create(profile: str, stack: str = "") -> Content:
     stack: a compose file the profile lists, to bring up with the desktop; empty for the
     profile's default."""
     try:
-        d = await _mgr().create(profile, run_id=_calling_run(), stack=stack)
+        d = await _mgr().create(
+            profile, run_id=_calling_run(), stack=stack, person=_calling_person()
+        )
         info: dict[str, Any] = {
             "id": d.id,
             "profile": d.profile.id,
             "screen": f"{d.profile.width}x{d.profile.height}",
             "expires_in_seconds": int(d.expires - d.created),
         }
+        if d.agent_profile is not None:
+            info["agent_profile"] = d.agent_profile  # what ran, for the audit (runtime side)
         if d.stack is not None:
             info["stack"] = {
                 "file": d.stack.source.name,
@@ -340,7 +412,9 @@ async def desktop_approval(
 ) -> str:
     """Called by the SwarmKit runtime, not by agents: does this call need a person's approval
     under its profile's `approve:` list? Returns "strict" or ""."""
-    needed = _mgr().requires_approval(tool, desktop_id=desktop_id, profile_id=profile, stack=stack)
+    needed = _mgr().requires_approval(
+        tool, desktop_id=desktop_id, profile_id=profile, stack=stack, person=_calling_person()
+    )
     return "strict" if needed else ""
 
 

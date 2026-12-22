@@ -1,0 +1,9 @@
+# `create` isn't an approve_at_least action: a design's first create always waits, by its own rule.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: designed-desktops
+  name: Designed desktops
+desktops:
+  authoring:
+    approve_at_least: [create, type]

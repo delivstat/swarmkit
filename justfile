@@ -131,6 +131,10 @@ demo-desktop-host-network:
 demo-desktop-internet:
     uv run python packages/runtime/demos/desktop_internet.py
 
+# An agent designs a desktop; its first use waits for the person; packages are audited (#1271). Docker.
+demo-desktop-agent-profile:
+    uv run python packages/runtime/demos/desktop_agent_profile.py
+
 # A desktop that comes up with an operator-written compose stack (#1183). Docker.
 demo-desktop-stack:
     uv run python packages/runtime/demos/desktop_stack.py

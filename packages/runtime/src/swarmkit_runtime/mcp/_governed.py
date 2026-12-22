@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from swarmkit_runtime import prerequisites
+from swarmkit_runtime._principal import current_principal
 from swarmkit_runtime._run_scope import current_run_id
 from swarmkit_runtime.mcp._approvals import REJECTING, ToolCallRequest, ask_a_person
 from swarmkit_runtime.prerequisites import Requires
@@ -164,11 +165,32 @@ async def check_mcp_permission(
                 run_id=run_id,
                 arguments=arguments,
                 details=details if isinstance(details, str) else "",
+                owner=_desktop_owner(mcp_manager, server_id, tool_name, arguments),
             ),
             scope="mcp:call",
             on_denied=_on_denied,
         )
     return True, reason
+
+
+def _desktop_owner(
+    mcp_manager: MCPClientManager | None,
+    server_id: str,
+    tool_name: str,
+    arguments: Mapping[str, Any] | None,
+) -> str:
+    """Who alone may approve this call: for a create from an agent-designed desktop profile, the
+    person the run acts for (agent-designed-desktops.md §2). "" for every other call."""
+    profile = str((arguments or {}).get("profile", ""))
+    is_desktop = getattr(mcp_manager, "is_desktop_server", None)
+    if (
+        tool_name != "desktop_create"
+        or not profile.startswith("agent:")
+        or not callable(is_desktop)
+        or not is_desktop(server_id)
+    ):
+        return ""
+    return current_principal() or ""
 
 
 async def desktop_on_reject(

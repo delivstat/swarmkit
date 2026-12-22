@@ -1,0 +1,14 @@
+# Agent-designed desktops (design/details/agent-designed-desktops.md §1): no written profiles,
+# only the ceiling agents' designs must fit.
+apiVersion: swarmkit/v1
+kind: Workspace
+metadata:
+  id: designed-desktops
+  name: Designed desktops
+desktops:
+  max_concurrent: 2
+  authoring:
+    bases: [debian:bookworm-slim]
+    network: [deny, allowlist, internet]
+    limits: { cpus: 2, memory_mb: 4096, ttl_seconds: 3600 }
+    approve_at_least: [type]

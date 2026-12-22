@@ -6,7 +6,12 @@ server is a separate process with no governance provider, so the runtime records
 - ``desktop.<action>`` for every call to a desktop tool (``desktop.click``, ``desktop.type``, …):
   the desktop, the action, the call's inputs, and the outcome (``ok``, ``error`` or ``denied``);
 - ``desktop.rejected`` when a refused call applied a profile's ``on_reject``;
-- ``desktop.run_ended`` when a run's end destroyed its desktops.
+- ``desktop.run_ended`` when a run's end destroyed its desktops;
+- for desktop profiles an agent designed (agent-designed-desktops.md §2):
+  ``desktop.profile_proposed`` (its id, hash and what was changed to fit),
+  ``desktop.profile_approved`` (a person's first create from it, which they approved),
+  ``desktop.profile_built`` (each package's installed version, the apt sources and the image) and
+  ``desktop.profile_rejected`` (a person refused to create it).
 
 **Screenshots are stored, not logged.** Each image a call returned is put once into the
 workspace's artifact store (``StorageService``: database, filesystem or S3, as configured) under
@@ -127,7 +132,9 @@ async def record_desktop_action(
     args = dict(arguments or {})
     desktop_id = str(args.get("desktop_id", ""))
     stack: Any = None
-    if tool_name in ("desktop_create", "desktop_stack_propose") and result_text.startswith("{"):
+    designed: Any = None
+    result: Any = {}
+    if tool_name in _RESULT_TOOLS and result_text.startswith("{"):
         try:
             result = json.loads(result_text.split("\n[source:", 1)[0])
         except json.JSONDecodeError:
@@ -135,8 +142,28 @@ async def record_desktop_action(
         if isinstance(result, dict):
             if tool_name == "desktop_create":
                 desktop_id, stack = desktop_id or str(result.get("id", "")), result.get("stack")
-            else:  # the stored proposal: its reference, hash and what it asks for
+                designed = result.get("agent_profile")
+            elif tool_name == "desktop_stack_propose":  # its reference, hash and what it asks for
                 stack = {k: result.get(k) for k in ("ref", "sha256", "findings")}
+    if tool_name == "desktop_profile_propose":
+        await _record(
+            governance,
+            "desktop.profile_proposed",
+            agent_id,
+            {
+                "server": server_id,
+                "inputs": args,
+                "outcome": outcome,
+                **(
+                    {k: result.get(k) for k in ("id", "sha256", "notes")}
+                    if isinstance(result, dict)
+                    else {}
+                ),
+                **({"reason": reason[:500]} if reason else {}),
+            },
+            skill_id=skill_id or None,
+        )
+        return
     payload: dict[str, Any] = {
         "server": server_id,
         "desktop_id": desktop_id,
@@ -151,9 +178,51 @@ async def record_desktop_action(
         payload["stack"] = stack  # which compose file ran, its hash and what it asks for
     if reason:
         payload["reason"] = reason[:500]
+    if isinstance(designed, dict):
+        payload["agent_profile"] = {k: designed.get(k) for k in ("id", "sha256", "owner")}
     await _record(
         governance, f"desktop.{payload['action']}", agent_id, payload, skill_id=skill_id or None
     )
+    await _record_designed(governance, agent_id, server_id, tool_name, args, outcome, designed)
+
+
+_RESULT_TOOLS = ("desktop_create", "desktop_stack_propose", "desktop_profile_propose")
+
+
+async def _record_designed(
+    governance: GovernanceProvider | None,
+    agent_id: str,
+    server_id: str,
+    tool_name: str,
+    args: dict[str, Any],
+    outcome: str,
+    designed: Any,
+) -> None:
+    """The events about an agent-designed profile that a create produces."""
+    profile = str(args.get("profile", ""))
+    if tool_name != "desktop_create" or not profile.startswith("agent:"):
+        return
+    if outcome == "denied":
+        await _record(
+            governance,
+            "desktop.profile_rejected",
+            agent_id,
+            {"server": server_id, "id": profile},
+        )
+        return
+    if not isinstance(designed, dict):
+        return
+    base = {
+        "server": server_id,
+        "id": designed.get("id"),
+        "sha256": designed.get("sha256"),
+        "owner": designed.get("owner"),
+        "person": designed.get("person"),
+    }
+    if designed.get("first_use"):
+        await _record(governance, "desktop.profile_approved", agent_id, base)
+    if isinstance(designed.get("built"), dict):
+        await _record(governance, "desktop.profile_built", agent_id, {**base, **designed["built"]})
 
 
 async def record_desktop_rejected(

@@ -36,7 +36,8 @@ export interface SwarmKitWorkspace {
     /**
      * Disposable desktops agents may create, operate and destroy through `swarmkit
      * desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id;
-     * everything else about the desktop is declared here.
+     * everything else about the desktop is declared here. With `authoring`, agents may also
+     * propose their own profiles within its limits (design/details/agent-designed-desktops.md).
      */
     desktops?: Desktops;
     /**
@@ -374,15 +375,83 @@ export type Source = "env" | "file" | "oauth" | "stored" | "hashicorp-vault" | "
 /**
  * Disposable desktops agents may create, operate and destroy through `swarmkit
  * desktop-server` (design/details/disposable-desktops.md). Agents pick a profile by id;
- * everything else about the desktop is declared here.
+ * everything else about the desktop is declared here. With `authoring`, agents may also
+ * propose their own profiles within its limits (design/details/agent-designed-desktops.md).
  */
 export interface Desktops {
+    /**
+     * Lets agents propose their own desktop profiles with desktop_profile_propose, within these
+     * limits (design/details/agent-designed-desktops.md §1). Packages aren't limited: every one
+     * is listed on the approval card and audited with its installed version. Creating a desktop
+     * from an agent's profile waits for the person the run acts for the first time they use it,
+     * and only that person can approve it. Unset: agents can't propose profiles.
+     */
+    authoring?: DesktopsAuthoring;
     /**
      * Desktops running at once across the workspace. A create past it is refused, not queued.
      */
     max_concurrent?: number;
-    profiles:        Profile[];
+    /**
+     * Profiles written here. May be empty when `authoring` lets agents propose them.
+     */
+    profiles?: Profile[];
 }
+
+/**
+ * Lets agents propose their own desktop profiles with desktop_profile_propose, within these
+ * limits (design/details/agent-designed-desktops.md §1). Packages aren't limited: every one
+ * is listed on the approval card and audited with its installed version. Creating a desktop
+ * from an agent's profile waits for the person the run acts for the first time they use it,
+ * and only that person can approve it. Unset: agents can't propose profiles.
+ */
+export interface DesktopsAuthoring {
+    /**
+     * Actions that always wait for a person on an agent profile's desktops, whatever it asks
+     * for. Creating one is handled separately: it always waits the first time each person uses
+     * the profile.
+     */
+    approve_at_least?: ApproveAtLeast[];
+    /**
+     * The only base images an agent's profile may use (Debian or Ubuntu: the desktop layer is
+     * installed with apt).
+     */
+    bases?: string[];
+    /**
+     * Maxima. A proposal's own limits above these are lowered to them, and it's told.
+     */
+    limits?: AuthoringLimits;
+    /**
+     * The network modes an agent's profile may choose. `host` is never allowed unless listed
+     * here.
+     */
+    network?: Network[];
+    /**
+     * Credentials (ids in `credentials`) an agent's profile may list for desktop_type_secret.
+     */
+    secrets?: string[];
+}
+
+export type ApproveAtLeast = "click" | "type" | "key" | "scroll" | "destroy";
+
+/**
+ * Maxima. A proposal's own limits above these are lowered to them, and it's told.
+ */
+export interface AuthoringLimits {
+    cpus?:        number;
+    memory_mb?:   number;
+    ttl_seconds?: number;
+}
+
+/**
+ * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
+ * sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a
+ * proxy that refuses private, loopback, link-local (cloud metadata included) and other
+ * non-public addresses, checked on the address a name resolves to; `allow` doesn't apply.
+ * `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation
+ * from it; `allow` doesn't apply, and creating one needs a person's approval unless
+ * `approve:` says otherwise.
+ */
+export type Network = "deny" | "allowlist" | "internet" | "host";
 
 /**
  * What a desktop may be. The agent names the profile; it never passes an image, a mount or
@@ -530,17 +599,6 @@ export interface ProfileLimits {
      */
     ttl_seconds?: number;
 }
-
-/**
- * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
- * sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a
- * proxy that refuses private, loopback, link-local (cloud metadata included) and other
- * non-public addresses, checked on the address a name resolves to; `allow` doesn't apply.
- * `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation
- * from it; `allow` doesn't apply, and creating one needs a person's approval unless
- * `approve:` says otherwise.
- */
-export type Network = "deny" | "allowlist" | "internet" | "host";
 
 /**
  * What happens to a desktop when a person rejects one of its calls, or nobody answers in

@@ -22,7 +22,7 @@ from swarmkit_runtime.authoring._prompts import AuthoringMode
 from swarmkit_runtime.errors import ResolutionErrors
 from swarmkit_runtime.gaps import SkillGapLog
 from swarmkit_runtime.resolver import resolve_workspace
-from swarmkit_runtime.review import FileReviewQueue
+from swarmkit_runtime.review import FileReviewQueue, ReviewItem
 from swarmkit_runtime.review._multiparty import membership_error
 
 from ._app import app, author_app, review_app
@@ -386,6 +386,16 @@ def review_show(
     raise typer.Exit(1)
 
 
+def _refuse_if_not_owner(item: ReviewItem) -> None:
+    """An item only its owner may answer can't be answered from a local CLI, whose identity is
+    the OS user, never the person a desktop is being created for (agent-designed-desktops §2)."""
+    from swarmkit_runtime.mcp._approvals import owner_only_refusal  # noqa: PLC0415
+
+    if refusal := owner_only_refusal(item, _local_identity()):
+        _stderr(f"{refusal}. They answer it in the chat, or on the Gates page signed in as them.")
+        raise typer.Exit(1)
+
+
 @review_app.command("approve")
 def review_approve(
     item_id: str,
@@ -403,6 +413,7 @@ def review_approve(
     queue = FileReviewQueue(workspace_path.resolve())
     for item in queue.list_all():
         if item.id.startswith(item_id):
+            _refuse_if_not_owner(item)
             queue.resolve(item.id, "approved", comment, resolved_by=_local_identity())
             note = f' — "{comment}"' if comment else ""
             typer.echo(f"✓ Approved {item.id[:8]}{note}")
@@ -428,6 +439,7 @@ def review_reject(
     queue = FileReviewQueue(workspace_path.resolve())
     for item in queue.list_all():
         if item.id.startswith(item_id):
+            _refuse_if_not_owner(item)
             queue.resolve(item.id, "rejected", comment, resolved_by=_local_identity())
             note = f' — "{comment}"' if comment else ""
             typer.echo(f"✗ Rejected {item.id[:8]}{note}")
@@ -464,6 +476,7 @@ def review_request_changes(
             if item.status != "pending":
                 _stderr(f"Review item {item.id[:8]} is already {item.status}.")
                 raise typer.Exit(1)
+            _refuse_if_not_owner(item)
             queue.request_changes(item.id, comment, resolved_by=_local_identity())
             typer.echo(f'↺ Changes requested on {item.id[:8]} — "{comment}"')
             return

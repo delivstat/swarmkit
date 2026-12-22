@@ -75,7 +75,8 @@ bundle with every one.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `max_concurrent` | integer, 1–20 | `2` | Desktops running at once across the workspace. A create past it is refused, not queued. |
-| `profiles` | list, at least 1 | required | The profiles agents may create desktops from. |
+| `profiles` | list | `[]` | The profiles written here. May be empty when `authoring` is set; one of the two is required. |
+| `authoring` | object | none (agents can't design profiles) | Lets agents design their own profiles within these limits. See [Agent-designed profiles](#agent-designed-profiles). |
 
 ## Profile fields
 
@@ -151,12 +152,62 @@ All take and return JSON-friendly values. Every input tool returns a fresh scree
 | `desktop_destroy` | write | `desktop_id` | `Destroyed <id>.` |
 | `desktop_stack_propose` | write | `profile`, `name`, `compose` (text), `files` (`{relative path: text}`) | `{ref, sha256, findings}`, or an error listing every reason |
 | `desktop_stack_show` | read | `ref` | The stack in full: hash, findings, every file |
+| `desktop_profile_propose` | write | `name`, `description`, `packages`, `start`, `network`, `allow`, `limits`, `approve`, `base`, `secrets` | `{id, sha256, notes}`, or an error listing every reason |
+| `desktop_profile_show` | read | `id` | The design in plain words: packages, starts, network, limits, what asks first, and whether you've approved it |
 
 `desktop_create`'s `stack` is one of:
 
 - **empty:** the profile's `stack`, if it has one;
 - **a path** listed in the profile's `stack` or `stacks`, e.g. `stacks/crm/with-mail.yaml`;
 - **an agent stack reference**, `agent:<name>@<16 hex>`, from `desktop_stack_propose`.
+
+## Agent-designed profiles
+
+With `desktops.authoring`, an agent can design the desktop a task needs instead of choosing a
+written profile. Nobody writes YAML: the agent proposes, the person it's working for approves the
+design in the chat, and it's theirs to reuse.
+
+```yaml
+desktops:
+  authoring:
+    bases: [debian:bookworm-slim]          # the only base images (default: this one)
+    network: [deny, allowlist, internet]   # the modes it may choose (default); add host to allow it
+    limits: {cpus: 2, memory_mb: 4096, ttl_seconds: 3600}   # maxima (defaults shown)
+    approve_at_least: [type]               # always asks before these (default: [type])
+    secrets: []                            # credentials its profiles may type (default: none)
+```
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `bases` | list of images | `[debian:bookworm-slim]` | The only base images a design may use. |
+| `network` | list of `deny`, `allowlist`, `internet`, `host` | `[deny, allowlist, internet]` | The modes a design may choose. `host` only if listed. |
+| `limits` | `{cpus, memory_mb, ttl_seconds}` | `2`, `4096`, `3600` | Maxima. A design asking for more is lowered to them, and told. |
+| `approve_at_least` | list of `click`, `type`, `key`, `scroll`, `destroy` | `[type]` | Actions that always ask first on a design's desktops, whatever it asks for. |
+| `secrets` | list of credential ids | `[]` | Credentials a design may list for `desktop_type_secret`. Must be declared under `credentials:`. |
+
+**Packages aren't limited.** A design may install any apt package. Instead, every package is
+listed on the approval card, and when the desktop is built `desktop.profile_built` records each
+package's installed version, the apt sources and the image.
+
+**The flow:**
+
+1. `desktop_profile_propose(...)`: checked against `authoring`, every reason it's refused given
+   at once. Stored by content under `.swarmkit/desktop-profiles/`, owned by the person the run
+   acts for. Returns `agent:<name>@<16 hex>`. Starts nothing.
+2. `desktop_create(profile="agent:…")`: **the first time each person uses a design, it waits for
+   that person's approval**, with the whole design on the card. Only they can answer it: not an
+   administrator, not another approver, not a local `swarmkit review` (whose identity is the OS
+   user). An answer from anyone else is refused with 403.
+3. Later creates by the same person don't ask again; the design's own `approve:` list (with
+   `approve_at_least`) applies to its desktops.
+
+**Owned and private.** A design belongs to the person it was proposed for. Others don't see it in
+`desktop_profiles` and can't show or create from it. A changed design is a new design and a new
+approval; a stored design edited on disk is refused. Designs don't expire.
+
+**What a design may hold:** `name`, `description`, `packages`, `start` (argv lists), `network`,
+`allow` (only with `allowlist`), `limits`, `approve`, `base`, `secrets`. No `files`, stacks or
+mounts: nothing that reads the workspace.
 
 ## Compose stacks: the rules every stack follows
 
@@ -319,6 +370,10 @@ masks it.
 | `desktop.stack_propose` | the reference, sha256 and findings |
 | `desktop.type_secret` | the desktop and the credential's name, never its value |
 | `desktop.rejected`, `desktop.run_ended` | what a rejection or the run's end did |
+| `desktop.profile_proposed` | an agent's design: its inputs, id, sha256 and what was changed to fit |
+| `desktop.profile_approved` | a person's first create from a design, which they approved |
+| `desktop.profile_built` | each package's name, installed version and summary; the apt sources; the image |
+| `desktop.profile_rejected` | a person refused to create a desktop from a design |
 
 ## Errors and what to do
 
