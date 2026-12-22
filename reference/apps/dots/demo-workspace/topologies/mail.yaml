@@ -10,7 +10,7 @@ agents:
     role: root
     model:
       provider: openrouter
-      name: moonshotai/kimi-k2-0905
+      name: moonshotai/kimi-k2.6
       temperature: 0.2
     prompt:
       system: |
