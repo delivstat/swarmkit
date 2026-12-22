@@ -127,6 +127,10 @@ demo-pinned-arguments:
 demo-desktop-host-network:
     uv run python packages/runtime/demos/desktop_host_network.py
 
+# A network: internet desktop loads a public site; LAN, metadata and odd ports are refused (#1271). Docker.
+demo-desktop-internet:
+    uv run python packages/runtime/demos/desktop_internet.py
+
 # A desktop that comes up with an operator-written compose stack (#1183). Docker.
 demo-desktop-stack:
     uv run python packages/runtime/demos/desktop_stack.py

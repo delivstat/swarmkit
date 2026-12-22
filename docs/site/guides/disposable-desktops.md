@@ -57,7 +57,7 @@ desktops:
         - [mousepad, /home/user/notes.txt]   # an argv, never a shell
       screen: { width: 1024, height: 700 }
       limits: { cpus: 2, memory_mb: 2048, ttl_seconds: 1800, hold_seconds: 7200 }
-      network: deny                 # or allowlist, with allow: [host, …]; or host
+      network: deny                 # or allowlist, with allow: [host, …]; internet; or host
       on_reject: keep               # after a refused call: keep, destroy, or stop the run
       approve: [type, key]          # these actions wait for a person on this profile's desktops
       files:
@@ -105,7 +105,9 @@ Every input tool returns a screenshot unless it's called with `screenshot: false
 - **The sandbox:** each desktop is a container with all capabilities dropped, no privilege
   escalation, a process limit, the profile's CPU and memory limits, and a non-root user.
 - **The network:** `deny` means none at all. `allowlist` reaches only the listed hosts, through
-  the same egress proxy as the executor container sandbox. `host` is the exception; see
+  the same egress proxy as the executor container sandbox. `internet` reaches any public website
+  and nothing on the local network, through a proxy that checks the address each name resolves
+  to. `host` is the exception; see
   [Reaching a VPN](#reaching-a-vpn-network-host).
 - **No host directories:** `files` are copied in, and must come from inside the workspace.
 - **Typing is never a command:** every guest command is an argv. A model that types

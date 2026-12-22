@@ -14,6 +14,8 @@ from typing import Any
 import yaml
 
 DEFAULT_BASE = "debian:bookworm-slim"
+# Network modes whose only way out is the egress proxy (an internal network plus a proxy).
+PROXIED = frozenset({"allowlist", "internet"})
 
 
 class DesktopsConfigError(ValueError):
@@ -89,6 +91,7 @@ class DesktopProfile:
         net = {
             "deny": "no network",
             "host": "the host's network, VPN included",
+            "internet": "any public website, nothing on the local network",
         }.get(self.network, f"network: {', '.join(self.allow)}")
         return (
             f"{self.id}: {self.description} ({self.width}x{self.height}, {net}, "
@@ -143,6 +146,11 @@ def _profile(root: Path, raw: dict[str, Any]) -> DesktopProfile:
     if network == "host" and (stack or stacks or agent_raw is not None):
         raise DesktopsConfigError(
             f"desktop profile {raw['id']!r}: a stack under network: host isn't supported yet"
+        )
+    if network == "internet" and allow:
+        raise DesktopsConfigError(
+            f"desktop profile {raw['id']!r} has network: internet, which reaches any public site; "
+            "allow: doesn't apply to it. Remove allow, or use network: allowlist to name the sites"
         )
     if network == "host" and allow:
         raise DesktopsConfigError(

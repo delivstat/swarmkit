@@ -9,7 +9,7 @@ are the operator's, with three things the server always decides:
 
 - **Networks.** Every service's ``networks``, ``network_mode`` and ``ports`` are replaced by the
   profile's: one internal network for the stack, plus the egress proxy's network for the desktop
-  under ``allowlist``.
+  under ``allowlist`` and ``internet``.
 - **Names.** ``container_name`` is dropped, so two desktops from one stack don't collide.
 - **Paths.** Build contexts, bind mounts, ``env_file``, ``secrets`` and ``configs`` resolve inside
   the stack's folder.
@@ -294,7 +294,11 @@ def plan_stack(
     compose["services"] = services
     compose["networks"] = networks
 
-    net = {"deny": "internal only", "allowlist": "internal, the desktop through the proxy"}
+    net = {
+        "deny": "internal only",
+        "allowlist": "internal, the desktop through the proxy",
+        "internet": "internal, the desktop through the proxy to public sites only",
+    }
     summary = [
         f"{source.name} (sha256 {sha[:12]})",
         f"services: {service} (the desktop), {', '.join(others) or 'none'}",

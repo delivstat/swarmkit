@@ -426,9 +426,12 @@ export interface Profile {
     limits?: ProfileLimits;
     /**
      * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
-     * sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every
-     * port), with no isolation from it; `allow` doesn't apply, and creating one needs a
-     * person's approval unless `approve:` says otherwise.
+     * sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a
+     * proxy that refuses private, loopback, link-local (cloud metadata included) and other
+     * non-public addresses, checked on the address a name resolves to; `allow` doesn't apply.
+     * `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation
+     * from it; `allow` doesn't apply, and creating one needs a person's approval unless
+     * `approve:` says otherwise.
      */
     network?: Network;
     /**
@@ -530,11 +533,14 @@ export interface ProfileLimits {
 
 /**
  * `deny`: no network at all. `allowlist`: only the hosts in `allow`, through the executor
- * sandbox's egress proxy. `host`: the host's own network (its routes, DNS and VPN, every
- * port), with no isolation from it; `allow` doesn't apply, and creating one needs a
- * person's approval unless `approve:` says otherwise.
+ * sandbox's egress proxy. `internet`: any public website on ports 80 and 443, through a
+ * proxy that refuses private, loopback, link-local (cloud metadata included) and other
+ * non-public addresses, checked on the address a name resolves to; `allow` doesn't apply.
+ * `host`: the host's own network (its routes, DNS and VPN, every port), with no isolation
+ * from it; `allow` doesn't apply, and creating one needs a person's approval unless
+ * `approve:` says otherwise.
  */
-export type Network = "deny" | "allowlist" | "host";
+export type Network = "deny" | "allowlist" | "internet" | "host";
 
 /**
  * What happens to a desktop when a person rejects one of its calls, or nobody answers in

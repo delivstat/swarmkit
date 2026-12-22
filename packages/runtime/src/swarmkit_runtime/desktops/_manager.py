@@ -43,7 +43,7 @@ import yaml
 
 from . import _agent_stacks as agent_stacks
 from ._backend import LABEL, DesktopBackend, RunningDesktop
-from ._profiles import DesktopProfile, DesktopsConfig, StackRef
+from ._profiles import PROXIED, DesktopProfile, DesktopsConfig, StackRef
 from ._stack import AgentStackRules, StackError, StackPlan, plan_stack
 
 if TYPE_CHECKING:
@@ -138,7 +138,7 @@ def _owner_gone(owner: str) -> bool:
 
 
 def _egress_names(desktop_id: str) -> tuple[str, str]:
-    """The proxy container and network ``egress_for`` creates for an allowlisted desktop."""
+    """The proxy container and network ``egress_for`` creates for a proxied desktop."""
     return f"swarmkit-proxy-{desktop_id[:12]}", f"swarmkit-sbx-{desktop_id[:12]}"
 
 
@@ -239,7 +239,7 @@ class DesktopManager:
                         labels=labels,
                         env=dict(wiring.env),
                         expires=int(desktop.expires),
-                        egress_network=net[1] if profile.network == "allowlist" else None,
+                        egress_network=net[1] if profile.network in PROXIED else None,
                         agent=rules,
                         sha256=stored.sha256 if stored else "",
                     )
@@ -260,8 +260,9 @@ class DesktopManager:
     def _egress(
         self, profile: DesktopProfile, desktop_id: str
     ) -> AbstractAsyncContextManager[EgressWiring]:
-        # The executor sandbox's egress layer, unchanged: `deny` is --network none, `allowlist` an
-        # internal network whose only way out is a proxy that admits the listed hosts.
+        # The executor sandbox's egress layer: `deny` is --network none, `allowlist` an internal
+        # network whose only way out is a proxy that admits the listed hosts, `internet` the same
+        # with a proxy that admits any public host and no private one.
         from swarmkit_runtime.executors._egress import EgressWiring, egress_for  # noqa: PLC0415
 
         if profile.network == "host":
@@ -357,7 +358,7 @@ class DesktopManager:
                     labels={},
                     env={},
                     expires=0,
-                    egress_network="egress" if profile.network == "allowlist" else None,
+                    egress_network="egress" if profile.network in PROXIED else None,
                     agent=rules,
                     sha256=agent_stacks.content_hash(compose, cleaned),
                 )
