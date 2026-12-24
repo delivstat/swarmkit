@@ -36,9 +36,9 @@ services:
         rm -rf /out/*
         cp -r /seed/demo/. /out/
         for sub in archetypes topologies skills schemas command_packs; do
-          if [ -d /seed/author/$sub ]; then
-            mkdir -p /out/$sub
-            cp -r /seed/author/$sub/. /out/$sub/
+          if [ -d /seed/author/$$sub ]; then
+            mkdir -p /out/$$sub
+            cp -r /seed/author/$$sub/. /out/$$sub/
           fi
         done
         cp /seed/author/workspace.yaml /out/workspace.yaml
