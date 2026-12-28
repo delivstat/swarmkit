@@ -16,7 +16,18 @@ export async function GET(
 ): Promise<Response> {
 	const { ref } = await params;
 	const path = ref.map(encodeURIComponent).join("/");
-	const upstream = await serveFetch(`/api/artifacts/raw/${path}`);
+	let upstream: Response;
+	try {
+		upstream = await serveFetch(`/api/artifacts/raw/${path}`);
+	} catch {
+		// Node's fetch can reuse a kept-alive connection serve has already closed ("other side
+		// closed"). A screenshot the panel fails to load stays blank, so try once more on a fresh one.
+		try {
+			upstream = await serveFetch(`/api/artifacts/raw/${path}`);
+		} catch {
+			return NextResponse.json({ error: "serve_unreachable" }, { status: 502 });
+		}
+	}
 	if (!upstream.ok || !upstream.body) {
 		return NextResponse.json({ error: "not_found" }, { status: upstream.status || 502 });
 	}

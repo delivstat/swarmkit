@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-profile-show
+  name: Show a desktop design
+  description: "A desktop design in plain words: packages, programs, network, limits, what asks first."
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_profile_show}
+provenance: {authored_by: human, version: 1.0.0}

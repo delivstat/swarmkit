@@ -1,0 +1,21 @@
+# Disposable desktops for the Operator Dot (design/details/agent-designed-desktops.md §4).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.desktops.yml up -d --build
+#
+# What this does, plainly: it mounts this machine's Docker socket into serve's container and adds
+# the docker CLI to its image, so serve can start desktop containers on this machine's Docker.
+# Whoever controls serve's container can then do anything Docker can, which on most machines is
+# root. Desktops themselves run hardened (no capabilities, no privilege gain, limited processes,
+# no network unless their design asks for it, and never your local network with `internet`), and
+# each person approves a design before its first use. Leave this file out and the Operator Dot
+# can't create desktops; every other Dot works the same.
+#
+# Not covered yet: compose stacks an agent writes for a desktop (agent_stacks) bind-mount their
+# files by path, which would need the workspace at the same path on the host and in the
+# container. Agent-designed profiles have no files or mounts, so they work as is.
+services:
+  swarmkit:
+    build:
+      target: swarmkit-desktops
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

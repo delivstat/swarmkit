@@ -68,6 +68,40 @@ With `SESSION_SECRET` set it signs its own session cookie instead of typing a pa
 
 The panel reads the same AG-UI stream as the chat (`lib/operator-feed.ts`); screenshots, Stop and reattach go through three proxy routes (`/api/artifacts/raw/*`, `/api/jobs/<id>/stop`, `/api/ag-ui/attach`), so the browser never talks to serve directly.
 
+### The Operator Dot designs the desktop
+
+In the demo workspace, nobody writes a desktop profile. The Operator Dot works out the desktop a task needs (packages, the programs to open, network, limits) and proposes it within the limits the workspace sets under `desktops.authoring`: Debian, at most 2 CPUs, 4 GB and an hour, and `deny`, `allowlist` or `internet` for the network. `internet` reaches any public site and nothing on your local network. The first time each person creates a desktop from a design, the run waits for that person to approve it: the card in the chat shows the design, every package, and anything the workspace lowered. Design: [`design/details/agent-designed-desktops.md`](../../../design/details/agent-designed-desktops.md).
+
+The **Desktops** page in the sidebar lists your designs and the ones shared with you: what each installs (with the versions from its last build), opens and reaches, its limits, what asks first, and the desktops made from it. The owner can share a design with named people or everyone, stop sharing, or delete it; someone it's shared with can take it off their list. It's the same list serve gives over `/api/desktop-profiles`.
+
+To try it without paid model calls (needs Docker):
+
+```bash
+# terminal 1 — in the main repo
+uv run python packages/runtime/demos/dots_designed_desktop_serve.py --port 8199
+
+# terminal 2
+SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev
+```
+
+| The card in the chat | The Desktops page |
+| --- | --- |
+| ![](docs/screenshots/designed-desktop-card.png) | ![](docs/screenshots/designed-desktop-page.png) |
+
+Ask the Operator Dot to open example.com. It designs Firefox with public-only internet and 8 GB, which the workspace lowers to 4 GB; approve the design in the panel and the desktop loads the page. `scripts/designed-desktop-flow.mjs` drives the whole flow, then checks the Desktops page: the design, its installed versions, sharing, unsharing and deleting.
+
+#### Desktops in the compose stack
+
+Serve runs in a container, so it can only create desktops if it can reach Docker. That's opt-in:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.desktops.yml up -d --build
+```
+
+`docker-compose.desktops.yml` builds serve's image with the docker CLI and mounts this machine's Docker socket into its container. **Whoever controls that container can then do anything Docker can, which on most machines means root.** The desktops themselves are hardened (no capabilities, no privilege gain, limited processes, no network unless the design asks for it, never your local network with `internet`), and each person approves a design before its first use. Without the file, the Operator Dot can't create desktops and every other Dot works the same.
+
+Compose stacks that an agent writes for a desktop (`agent_stacks`) aren't covered by this file: they bind-mount their files by path, which would need the workspace at the same path on the host and in the container. Agent-designed profiles have no files or mounts, so they work as is.
+
 ## The Files Dot: answers from files you attach
 
 Attach files with **+** in a chat (PDFs, Office files, images, recordings) and ask about them. Each chat's files go to a [simple-kb](https://pypi.org/project/simple-kb/) base of its own, `dots-` plus 16 hex characters of the chat's hash, which simple-kb reads with its extras installed (`simple-kb[serve,formats,ocr,media]`): fdoc for PDFs, Docling for Office files, OCR for images, transcripts for recordings. The agent searches only that base and cites the file and where in it. Design: [`design/details/dots-files.md`](../../../design/details/dots-files.md); a guide for any chat app: [Answer from files attached in a chat](../../../docs/site/guides/files-in-a-chat.md).
@@ -162,10 +196,12 @@ SESSION_SECRET=<the dev server's> APP_URL=http://127.0.0.1:3500 node scripts/res
 ```
 app/
   dots/[dotId]/        # one chat surface per Dot
+  desktops/            # the desktops the Operator Dot designed, and ones shared with you
   api/
     auth/              # reused from reference/apps/dot
     ag-ui/             # proxy → POST /api/ag-ui/run; attach/ → /api/ag-ui/run/attach
     artifacts/raw/     # proxy → a desktop screenshot
+    desktop-profiles/  # proxy → /api/desktop-profiles (list, show, share, unshare, delete)
     jobs/[id]/stop/    # proxy → POST /jobs/{id}/stop
   login/               # reused from reference/apps/dot
 components/
@@ -177,6 +213,7 @@ lib/
   dots.config.ts       # app-local Dot declarations
   ag-ui-client.ts      # SSE decoder for AG-UI frames
   operator-feed.ts     # AG-UI events → what the desktop panel shows (pure, tested)
+  desktop-profiles.ts  # the Desktops page's types, id checks and wording (tested)
   session.ts           # Web Crypto HMAC cookie (shared discipline with DOT)
   password.ts
 mocks/

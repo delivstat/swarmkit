@@ -13,7 +13,7 @@ status: draft
 authoring), §18 (MCP); `disposable-desktops.md`, `desktop-stacks.md`, `dots-operator.md` §6,
 `resumable-approvals.md`
 **Issue:** #1271
-**Status:** draft
+**Status:** slices 1–4 built (#1273–#1275, #1278, and the dots wiring); slice 5 (guide and recording) next
 
 ## Goal
 
@@ -175,9 +175,17 @@ preferred when the task names its sites, and the agent is prompted to say why it
     (`${DOTS_WORKSPACE_DIR:-/srv/dots/workspace}` mounted at that same path, instead of a named
     volume), so the bind mounts in agent stacks resolve on the host's Docker. Without it a stack's
     `./data` would point at a path that exists only inside serve's container.
+
+  As built (slice 4), the override keeps the named `dots-workspace` volume. Agent-designed
+  profiles have no files or mounts (the egress proxy's config is copied in with `docker cp`, #1278),
+  so only agent *stacks* need the same path, and moving the live workspace off its volume would
+  have been a data migration for a feature dots doesn't use yet. The README says stacks aren't
+  covered by the override.
 - **The card:** the chat's approval card gets a profile view (every package, sites, limits, what
   asks first) for `desktop_create` with an `agent:` profile. It's in the desktop panel's flow, so
   on a phone it's on the sheet that opens itself.
+  As built, the card needed no new view: the desktop server's approval details already return the
+  design's text (`desktop_profile_show`), which the card shows under "The desktop it designed".
 - **The Desktops page** (§2), in the sidebar under Connections.
 - **Per person:** ownership needs to know who each person is, which connect-in-chat slice 5 gave
   dots (dots-signed tokens, one identity per person).

@@ -34,6 +34,7 @@ const ICONS: Record<string, React.ElementType> = {
 
 const UTILITY_LINKS: Array<{ href: string; label: string; icon: React.ElementType }> = [
 	{ href: "/connections", label: "Connections", icon: Plug },
+	{ href: "/desktops", label: "Desktops", icon: Monitor },
 	{ href: "/usage", label: "Usage & cost", icon: ChartNoAxesColumn },
 ];
 

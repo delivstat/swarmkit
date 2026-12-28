@@ -45,6 +45,24 @@ mcp_servers:
     credentials_ref: outlook
     permission: readonly
 
+  # Disposable desktops for the Operator Dot (design/details/agent-designed-desktops.md §4). The
+  # server needs Docker: start the stack with docker-compose.desktops.yml (see the README). Without
+  # it, creating a desktop fails with a readable error and every other Dot works as before.
+  - id: desktops
+    transport: stdio
+    command: [swarmkit, desktop-server, --workspace, .]
+    permission: cautious
+
+# The Operator Dot designs the desktop each task needs, within these limits; no profiles are
+# written here. Its first use by each person waits for that person's approval in the chat.
+desktops:
+  max_concurrent: 2
+  authoring:
+    bases: [debian:bookworm-slim]
+    network: [deny, allowlist, internet]
+    limits: {cpus: 2, memory_mb: 4096, ttl_seconds: 3600}
+    approve_at_least: [type]
+
 credentials:
   skb-dots:
     source: env
