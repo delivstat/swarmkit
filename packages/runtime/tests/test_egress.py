@@ -78,7 +78,12 @@ async def test_allowlist_provisions_proxy_and_yields_proxy_env(
     flat = [" ".join(str(x) for x in c) for c in calls]
     assert any("build -t swarmkit-egress-proxy" in c for c in flat)  # built the proxy image
     assert any("network create --internal swarmkit-sbx-abcdef012345" in c for c in flat)
-    assert any("run -d --name swarmkit-proxy-abcdef012345" in c for c in flat)
+    created = next(c for c in flat if "create --name swarmkit-proxy-abcdef012345" in c)
+    copied = next(c for c in flat if c.startswith("docker cp "))
+    started = flat.index("docker start swarmkit-proxy-abcdef012345")
+    assert flat.index(created) < flat.index(copied) < started  # filled before it starts
+    assert copied.endswith(" swarmkit-proxy-abcdef012345:/etc/tinyproxy")
+    assert not any(" -v " in c for c in flat)  # no bind mount: serve may be in a container (#1277)
     assert any("network connect bridge swarmkit-proxy-abcdef012345" in c for c in flat)
     # torn down on exit
     assert any("rm -f swarmkit-proxy-abcdef012345" in c for c in flat)
@@ -168,7 +173,7 @@ async def test_a_time_limit_bounds_the_proxy_without_this_process(
     runs: list[str] = []
 
     async def _fake_run(runtime: str, *args: str, stdin: str | None = None) -> tuple[int, str, str]:
-        if args[:2] == ("run", "-d"):
+        if args[:1] == ("create",):
             runs.append(" ".join(args))
         return (0, "", "")
 
@@ -178,7 +183,7 @@ async def test_a_time_limit_bounds_the_proxy_without_this_process(
     async with egress_for("docker", "allowlist", ["a.example"], "abcdef012345"):
         pass
     bounded, unbounded = runs
-    assert bounded.startswith("run -d --rm --name swarmkit-proxy-desk-1234567")
+    assert bounded.startswith("create --rm --name swarmkit-proxy-desk-1234567")
     assert " timeout 600 tinyproxy -d " in bounded
     assert "--rm" not in unbounded and "timeout" not in unbounded
 
@@ -240,9 +245,11 @@ async def test_internet_provisions_squid_and_ignores_allow(
     build = next(c for c in calls if c.startswith("build -t swarmkit-egress-internet:"))
     built = calls.index(build)
     assert "squid" in (stdins[built] or "")
-    run = next(c for c in calls if c.startswith("run -d"))
-    assert ":/etc/swarmkit-egress:ro" in run
+    run = next(c for c in calls if c.startswith("create "))
     assert run.endswith("timeout 600 squid -N -f /etc/swarmkit-egress/squid.conf")
+    copied = next(c for c in calls if c.startswith("cp "))
+    assert copied.endswith(" swarmkit-proxy-desk-abcdef0:/etc/swarmkit-egress")
+    assert not any(" -v " in c for c in calls)
     assert "rm -f swarmkit-proxy-desk-abcdef0" in calls
     assert "network rm swarmkit-sbx-desk-abcdef0" in calls
 
