@@ -139,6 +139,11 @@ demo-desktop-agent-profile:
 demo-desktop-profile-sharing:
     uv run python packages/runtime/demos/desktop_profile_sharing.py
 
+# The dots Operator Dot designs a desktop and you approve it in the chat (needs Docker; then run
+# `SWARMKIT_URL=http://127.0.0.1:8199 pnpm dev` in reference/apps/dots). agent-designed-desktops.md §4.
+demo-dots-designed-desktop port="8199":
+    uv run python packages/runtime/demos/dots_designed_desktop_serve.py --port {{port}}
+
 # A desktop that comes up with an operator-written compose stack (#1183). Docker.
 demo-desktop-stack:
     uv run python packages/runtime/demos/desktop_stack.py

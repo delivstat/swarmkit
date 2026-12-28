@@ -67,6 +67,12 @@ function Screen({ frame, ended }: { frame: Frame; ended: boolean }): React.React
 	);
 }
 
+/** A create from a desktop the agent designed (agent-designed-desktops.md §2): the card's details
+ * are the design, so it's labelled as one. */
+export function designedDesktop(args: Record<string, unknown>): boolean {
+	return typeof args.profile === "string" && args.profile.startsWith("agent:");
+}
+
 function ApprovalCard({
 	approval,
 	onAnswer,
@@ -104,7 +110,7 @@ function ApprovalCard({
 			{approval.details ? (
 				<details className="mt-2" open>
 					<summary className="cursor-pointer text-xs text-muted-foreground">
-						What it will run
+						{designedDesktop(approval.args) ? "The desktop it designed" : "What it will run"}
 					</summary>
 					<pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 text-xs">
 						{approval.details}

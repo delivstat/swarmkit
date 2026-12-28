@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-destroy
+  name: Destroy a desktop
+  description: "Remove a desktop and everything on it."
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_destroy}
+provenance: {authored_by: human, version: 1.0.0}

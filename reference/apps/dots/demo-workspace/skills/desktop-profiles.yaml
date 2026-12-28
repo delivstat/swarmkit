@@ -1,0 +1,9 @@
+apiVersion: swarmkit/v1
+kind: Skill
+metadata:
+  id: desktop-profiles
+  name: List desktop profiles
+  description: "The desktop profiles you can use: written ones, yours, and ones shared with you."
+category: capability
+implementation: {type: mcp_tool, server: desktops, tool: desktop_profiles}
+provenance: {authored_by: human, version: 1.0.0}
