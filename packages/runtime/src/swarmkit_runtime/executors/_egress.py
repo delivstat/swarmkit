@@ -197,20 +197,19 @@ async def egress_for(
         bounded = ("--rm",) if ttl_seconds else ()
         if ttl_seconds:
             command = ("timeout", str(ttl_seconds), *command)
+        # The config is copied in, not bind-mounted: a bind mount names a path on the machine the
+        # daemon runs on, which isn't serve's when serve runs in a container and drives the host's
+        # Docker through its socket (#1277). Created, filled, then started.
         code, _out, err = await _run(
-            runtime,
-            "run",
-            "-d",
-            *bounded,
-            "--name",
-            proxy,
-            "--network",
-            net,
-            "-v",
-            f"{conf_dir}:{'/etc/swarmkit-egress' if internet else '/etc/tinyproxy'}:ro",
-            image,
-            *command,
+            runtime, "create", *bounded, "--name", proxy, "--network", net, image, *command
         )
+        if code != 0:
+            raise ExecutorError(f"failed to create egress proxy {proxy}: {err.strip()}")
+        target = "/etc/swarmkit-egress" if internet else "/etc/tinyproxy"
+        code, _out, err = await _run(runtime, "cp", f"{conf_dir}/.", f"{proxy}:{target}")
+        if code != 0:
+            raise ExecutorError(f"failed to configure egress proxy {proxy}: {err.strip()}")
+        code, _out, err = await _run(runtime, "start", proxy)
         if code != 0:
             raise ExecutorError(f"failed to start egress proxy {proxy}: {err.strip()}")
         # Give the proxy a route to the internet (it is dual-homed: internal net + default bridge).
